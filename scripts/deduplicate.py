@@ -35,6 +35,7 @@ STANDARD_COLUMNS = [
     "instagram",
     "linkedin",
     "whatsapp_confirmado",
+    "whatsapp_evidencia",
     "tipo",
     "status_ativo",
     "verificado_em",
@@ -71,6 +72,7 @@ MASTER_COLUMNS = [
     "status_ativo",
     "verificado_em",
     "whatsapp_confirmado",
+    "whatsapp_evidencia",
     "whatsapp",
     "site",
 ]
@@ -96,6 +98,7 @@ OUTPUT_FIELD_MAP = {
     "status_ativo": "status_ativo",
     "verificado_em": "verificado_em",
     "whatsapp_confirmado": "whatsapp_confirmado",
+    "whatsapp_evidencia": "whatsapp_evidencia",
     "whatsapp": "whatsapp",
     "site": "site",
 }
@@ -198,6 +201,13 @@ FIELD_ALIASES = {
         "status_whatsapp",
         "confirmacao_whatsapp",
         "whatsapp_confirmed",
+    ],
+    "whatsapp_evidencia": [
+        "whatsapp_evidencia",
+        "evidencia_whatsapp",
+        "whatsapp_evidence",
+        "evidencia",
+        "evidence",
     ],
     "tipo": [
         "tipo",
@@ -834,6 +844,8 @@ def _heuristic_field(key: str) -> str:
         )
     ):
         return "whatsapp_confirmado"
+    if key.startswith(("whatsapp_evidencia", "evidencia_whatsapp")):
+        return "whatsapp_evidencia"
     if key.startswith("whats"):
         return "whatsapp"
     if key.startswith(("telefone", "fone", "phone", "tel")):
@@ -968,6 +980,7 @@ def write_duplicate_report(
     path: Path,
     exact_duplicates: Sequence[dict],
     suspected_duplicates: Sequence[dict],
+    invalid_sources: Sequence[dict] = (),
 ) -> None:
     rows = []
     for item in exact_duplicates:
@@ -987,6 +1000,17 @@ def write_duplicate_report(
                 item.get("nome_clinica", ""),
                 item.get("motivo", ""),
                 item.get("nome_relacionado", ""),
+                item.get("index", ""),
+            ]
+        )
+    for item in invalid_sources:
+        record = item.get("record", {})
+        rows.append(
+            [
+                "fonte_invalida",
+                record.get("nome_clinica", ""),
+                item.get("motivo", ""),
+                record.get("url_fonte", ""),
                 item.get("index", ""),
             ]
         )

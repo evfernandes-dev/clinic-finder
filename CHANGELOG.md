@@ -4,6 +4,25 @@ Todas as mudanças relevantes deste projeto são registradas aqui. O formato seg
 o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa
 versionamento semântico.
 
+## [2.0.1] - 2026-12-07
+
+### Corrigido
+
+- WhatsApp `sim` aceita link `wa.me`/`api.whatsapp.com` ou texto expresso da
+  fonte; a evidência fica em `whatsapp_evidencia` e, sem ela, o status vira
+  `nao_verificado`.
+- `create`, `merge` e `update` retiram páginas de resultados de busca da
+  planilha, listam no relatório e salvam o registro completo na quarentena.
+- `google.com/maps/search` é rejeitado como fonte; ficha
+  `google.com/maps/place/...` continua válida.
+- `--states` guarda o hash do JSON e reprocessa estados quando o arquivo muda,
+  com `.bak` antes de sobrescrever.
+- XLSX mostra fonte/Instagram/LinkedIn como domínio em link azul sublinhado,
+  mantendo a URL completa no CSV.
+- Linha antiga com fonte/rede só domínio ou vazia não é duplicada pelo merge;
+  o update troca o domínio pelo endereço completo com backup, e o XLSX atual
+  pode ser importado preservando links e telefones verdes.
+
 ## [2.0.0] - 2026-12-07
 
 ### Adicionado

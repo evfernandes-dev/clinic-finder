@@ -19,7 +19,7 @@ projeção do mestre; não acrescente colunas visíveis no `merge`.
 
 O mestre guarda, além das 7 colunas visíveis:
 `endereco, bairro, cidade, estado, pais, especialidade, tipo, status_ativo,`
-`verificado_em, whatsapp_confirmado, whatsapp, site`.
+`verificado_em, whatsapp_confirmado, whatsapp_evidencia, whatsapp, site`.
 
 - `tipo`: `clinica`, `consultorio`, `hospital`, `ubs`, `laboratorio` ou
   `nao_verificado`.
@@ -33,7 +33,8 @@ O mestre guarda, além das 7 colunas visíveis:
 
 `whatsapp_confirmado` não prova que a conta existe. É a evidência pública:
 
-- `sim`: a página oferece link `wa.me`/`api.whatsapp.com` para o número.
+- `sim`: a página oferece link `wa.me`/`api.whatsapp.com` ou diz expressamente
+  que o número é WhatsApp; guarde o link/trecho em `whatsapp_evidencia`.
 - `nao`: a página apresenta o número apenas como telefone ou diz que não é
   WhatsApp.
 - `nao_verificado`: existe telefone, mas não há evidência.
@@ -50,6 +51,10 @@ guarda cor; o verde só existe no XLSX (`export_xlsx.py --master`).
 
 - `nome_clinica` é exportado como `clinica`; `url_fonte` como `fonte`.
 - `endereco` e `cidade`/`estado` alimentam o mestre e o filtro.
+- Fonte de busca (`google.com/search`, `google.com/maps/search` etc.) é
+  removida da planilha, listada no relatório e preservada na quarentena.
+- Domínio solto em fonte/rede antiga é substituído pelo update; o merge não
+  cria linha visível duplicada quando nome/telefone não conflitam.
 - `instagram` só aceita `instagram.com`; `linkedin` só `/company/` ou `/in/`.
 - `url_fonte` não pode ser página de resultados de busca.
 

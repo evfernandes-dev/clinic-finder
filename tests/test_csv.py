@@ -514,7 +514,7 @@ class MergeCsvTests(ClinicFinderTestCase):
         self.assertEqual(summary["skipped_exact_duplicates"], 1)
         self.assertEqual(summary["final_records"], 1)
 
-    def test_compact_merge_different_source_keeps_branch(self):
+    def test_compact_merge_weak_source_is_skipped_as_suspect(self):
         existing = self.write_existing(
             [
                 [
@@ -553,9 +553,9 @@ class MergeCsvTests(ClinicFinderTestCase):
             input_path, existing, add_compact_columns=True
         )
 
-        self.assertEqual(summary["added"], 1)
-        self.assertEqual(summary["final_records"], 2)
-        self.assertEqual(summary["suspected_duplicates_kept"], 1)
+        self.assertEqual(summary["added"], 0)
+        self.assertEqual(summary["final_records"], 1)
+        self.assertGreaterEqual(summary["suspected_duplicates_kept"], 1)
         self.assertIn(
             "fonte", summary["suspected_duplicates"][0]["motivo"]
         )

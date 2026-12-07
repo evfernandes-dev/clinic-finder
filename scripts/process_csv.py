@@ -20,6 +20,7 @@ The scripts only manipulate CSV/JSON files. Research is performed by the agent.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -32,6 +33,7 @@ from deduplicate import (
     VISIBLE_COLUMNS,
     ClinicFinderError,
     ColumnMappingError,
+    _addresses_match,
     backup_file,
     build_identity,
     build_output_row,
@@ -60,6 +62,7 @@ from locate import (
     split_records,
 )
 from validation import (
+    is_search_result_url,
     sanitize_records,
     validate_records,
     write_issues_report,
@@ -137,6 +140,55 @@ def _mapped_row(record, headers, mapping):
         if index is not None:
             row[index] = clean_value(record.get(field, ""))
     return row
+
+
+def _split_source_records(records):
+    valid = []
+    invalid = []
+    for index, record in enumerate(records, 1):
+        source = clean_value(record.get("url_fonte", ""))
+        if is_search_result_url(source):
+            invalid.append(
+                {
+                    "index": index,
+                    "record": record,
+                    "motivo": (
+                        "url_fonte é página de resultados de busca, "
+                        "não página de detalhe"
+                    ),
+                }
+            )
+        else:
+            valid.append(record)
+    return valid, invalid
+
+
+def _source_quarantine_path(output_path) -> Path:
+    output_path = Path(output_path)
+    return output_path.with_name(
+        output_path.stem + "_fontes_invalidas" + output_path.suffix
+    )
+
+
+def _write_source_quarantine(path, items, *, force=False, dry_run=False):
+    if not items:
+        return None
+    path = Path(path)
+    if path.exists() and not force:
+        raise ClinicFinderError(
+            f"O arquivo de fontes inválidas já existe: {path}. Use --force."
+        )
+    if not dry_run:
+        if path.exists():
+            backup_file(path)
+        headers = MASTER_COLUMNS + ["motivo"]
+        rows = [
+            build_output_row(item["record"], MASTER_COLUMNS)
+            + [item["motivo"]]
+            for item in items
+        ]
+        write_csv_file(path, headers, rows)
+    return str(path)
 
 
 def _extract_json_records(data) -> list:
@@ -258,12 +310,29 @@ def create_csv(
         raise ClinicFinderError(
             "Nenhum registro encontrado; nenhum CSV foi criado."
         )
+    records, invalid_sources = _split_source_records(records)
+    if invalid_sources:
+        warnings.append(
+            f"{len(invalid_sources)} registro(s) com fonte de busca "
+            "fora da planilha; veja o relatório/quarentena."
+        )
+        if not records:
+            output_path = Path(output_path)
+            quarantine = _source_quarantine_path(output_path)
+            _write_source_quarantine(
+                quarantine, invalid_sources, force=force, dry_run=dry_run
+            )
+            raise ClinicFinderError(
+                "Nenhum registro válido; os registros com fonte de busca "
+                "foram salvos na quarentena."
+            )
     records, social_issues, social_warnings = _sanitize_input(records)
     warnings.extend(social_warnings)
     warnings.extend(_quality_warnings(records))
     outcome = deduplicate_records(records)
     output_path = Path(output_path)
     master_path = Path(master_path) if master_path else _master_path_for(output_path)
+    invalid_path = _source_quarantine_path(output_path)
     if output_path.resolve() == master_path.resolve():
         raise ClinicFinderError(
             "O CSV visível e o CSV mestre precisam ter caminhos diferentes."
@@ -271,7 +340,7 @@ def create_csv(
     headers = MASTER_COLUMNS if full else VISIBLE_COLUMNS
     report_path, report_backup = prepare_report_path(
         report_path,
-        [input_path, output_path, master_path],
+        [input_path, output_path, master_path, invalid_path],
         force=force,
         backup=not dry_run,
     )
@@ -298,11 +367,18 @@ def create_csv(
                 report_path,
                 outcome.exact_duplicates,
                 outcome.suspected_duplicates,
+                invalid_sources,
             )
         _write_suspects(
             suspects_path,
             outcome.exact_duplicates,
             outcome.suspected_duplicates,
+            force=force,
+            dry_run=dry_run,
+        )
+        _write_source_quarantine(
+            invalid_path,
+            invalid_sources,
             force=force,
             dry_run=dry_run,
         )
@@ -314,6 +390,10 @@ def create_csv(
         "output": str(output_path),
         "master": str(master_path),
         "suspects": str(suspects_path) if suspects_path else None,
+        "invalid_sources": invalid_sources,
+        "invalid_sources_file": (
+            str(invalid_path) if invalid_sources else None
+        ),
         "records_received": len(records),
         "records_written": len(outcome.unique),
         "exact_duplicates_removed": len(outcome.exact_duplicates),
@@ -517,6 +597,51 @@ def _legacy_merge_csv(
     }
 
 
+def _is_bare_domain(value) -> bool:
+    text = clean_value(value)
+    if not text:
+        return True
+    if " " in text:
+        return False
+    if "://" in text:
+        from urllib.parse import urlsplit
+
+        parts = urlsplit(text)
+        if not parts.hostname:
+            return False
+        return parts.path in ("", "/") and not parts.query
+    if "/" in text:
+        return False
+    parts = text.lower().strip(".").split(".")
+    return len(parts) >= 2 and all(part for part in parts)
+
+
+def _weak_source_duplicate(existing: dict, new: dict):
+    a = build_identity(existing)
+    b = build_identity(new)
+    same_name = bool(a.name and a.name == b.name)
+    same_phones = bool(a.phones & b.phones)
+    if not same_name or not same_phones:
+        return None
+    address_match = _addresses_match(
+        a.address, b.address, a.city, b.city
+    )
+    address_conflict = bool(
+        a.address and b.address and not address_match
+    )
+    if address_conflict:
+        return None
+    old_weak = any(
+        _is_bare_domain(existing.get(field, ""))
+        for field in ("url_fonte", "instagram", "linkedin")
+    )
+    if not old_weak:
+        return None
+    if not a.address or not b.address:
+        return "suspect"
+    return "exact"
+
+
 def merge_csv(
     input_path,
     into_path,
@@ -546,6 +671,13 @@ def merge_csv(
         )
 
     new_records, warnings = read_records_input(input_path)
+    original_new_count = len(new_records)
+    new_records, invalid_sources = _split_source_records(new_records)
+    if invalid_sources:
+        warnings.append(
+            f"{len(invalid_sources)} registro(s) com fonte de busca "
+            "fora da planilha; veja o relatório/quarentena."
+        )
     new_records, social_issues, social_warnings = _sanitize_input(new_records)
     warnings.extend(social_warnings)
     warnings.extend(_quality_warnings(new_records))
@@ -572,6 +704,41 @@ def merge_csv(
     accepted, exact, suspected = split_new_records(
         master_records, new_records
     )
+    weak_accepted = []
+    for index, record in enumerate(accepted):
+        matches = [
+            (existing_index, _weak_source_duplicate(existing, record))
+            for existing_index, existing in enumerate(master_records)
+            if _weak_source_duplicate(existing, record)
+        ]
+        if not matches:
+            weak_accepted.append(record)
+            continue
+        kind = "suspect" if (
+            len(matches) > 1 or any(level == "suspect" for _, level in matches)
+        ) else "exact"
+        item = {
+            "index": index,
+            "similar_to": matches[0][0],
+            "origem": "existente",
+            "motivo": (
+                "linha antiga com fonte/rede só domínio ou vazia; "
+                + (
+                    "possível filial"
+                    if kind == "suspect"
+                    else "mesmo nome e telefone"
+                )
+            ),
+            "nome_clinica": _record_label(record),
+            "nome_relacionado": _record_label(
+                master_records[matches[0][0]]
+            ),
+        }
+        if kind == "suspect":
+            suspected.append(item)
+        else:
+            exact.append(item)
+    accepted = weak_accepted
 
     if output_path is None:
         output_path = into_path.with_name(
@@ -590,7 +757,14 @@ def merge_csv(
 
     report_path, report_backup = prepare_report_path(
         report_path,
-        [input_path, into_path, master_input, output_path, master_output],
+        [
+            input_path,
+            into_path,
+            master_input,
+            output_path,
+            master_output,
+            _source_quarantine_path(output_path),
+        ],
         force=force,
         backup=not dry_run,
     )
@@ -627,9 +801,17 @@ def merge_csv(
         )
         write_csv_file(master_output, MASTER_COLUMNS, master_rows)
         if report_path:
-            write_duplicate_report(report_path, exact, suspected)
+            write_duplicate_report(
+                report_path, exact, suspected, invalid_sources
+            )
         _write_suspects(
             suspects_path, exact, suspected, force=force, dry_run=dry_run
+        )
+        _write_source_quarantine(
+            _source_quarantine_path(output_path),
+            invalid_sources,
+            force=force,
+            dry_run=dry_run,
         )
 
     return {
@@ -643,7 +825,13 @@ def merge_csv(
         "suspects": str(suspects_path) if suspects_path else None,
         "existing_records": len(existing.rows),
         "master_records": len(master_records),
-        "new_records_received": len(new_records),
+        "new_records_received": original_new_count,
+        "invalid_sources": invalid_sources,
+        "invalid_sources_file": (
+            str(_source_quarantine_path(output_path))
+            if invalid_sources
+            else None
+        ),
         "added": len(accepted),
         "skipped_exact_duplicates": len(exact),
         "suspected_duplicates_kept": len(suspected),
@@ -900,14 +1088,19 @@ def filter_states(
             raise ClinicFinderError(
                 f"Progresso inválido em {progress_path}: {exc}"
             ) from exc
-    if restart:
+    input_hash = hashlib.sha256(Path(input_path).read_bytes()).hexdigest()
+    previous_hash = progress.get("input_sha256")
+    input_changed = bool(progress.get("states")) and previous_hash != input_hash
+    if restart or input_changed:
         progress = {"states": {}}
+    progress["input_sha256"] = input_hash
+    progress["input"] = str(input_path)
     progress.setdefault("states", {})
 
     results = {}
     for code in state_list:
         current = progress["states"].get(code, {})
-        if current.get("status") == "done" and not restart:
+        if current.get("status") == "done" and not restart and not input_changed:
             results[code] = {**current, "status": "skipped"}
             continue
         summary = filter_csv(
@@ -917,7 +1110,7 @@ def filter_states(
             prefix=f"clinicas_{code}",
             specialty=specialty,
             type_filter=type_filter,
-            force=force,
+            force=force or input_changed,
             dry_run=dry_run,
         )
         record = {
@@ -941,6 +1134,8 @@ def filter_states(
         "input": str(input_path),
         "states": state_list,
         "progress": str(progress_path),
+        "input_sha256": input_hash,
+        "input_changed": input_changed,
         "results": results,
         "dry_run": dry_run,
     }
@@ -987,6 +1182,12 @@ def update_master(
         for row in master_file.rows
     ]
     incoming, warnings = read_records_input(input_path)
+    incoming, invalid_sources = _split_source_records(incoming)
+    if invalid_sources:
+        warnings.append(
+            f"{len(invalid_sources)} registro(s) com fonte de busca "
+            "fora da atualização; veja o relatório/quarentena."
+        )
     incoming, social_issues, social_warnings = _sanitize_input(incoming)
     warnings.extend(social_warnings)
 
@@ -1016,14 +1217,25 @@ def update_master(
             continue
         target = master_records[candidates[0]]
         changed = False
+        weak_fields = {"url_fonte", "instagram", "linkedin"}
         for field in STANDARD_COLUMNS:
-            if not clean_value(target.get(field, "")) and clean_value(
-                new.get(field, "")
+            old_value = clean_value(target.get(field, ""))
+            new_value = clean_value(new.get(field, ""))
+            if not new_value:
+                continue
+            if not old_value or (
+                field in weak_fields and _is_bare_domain(old_value)
             ):
-                target[field] = clean_value(new[field])
+                target[field] = new_value
                 changed = True
         if changed:
             updated += 1
+
+    input_backups = {}
+    if updated and not dry_run:
+        for path in (master_path, visible_path):
+            if path and Path(path).exists():
+                input_backups[str(path)] = str(backup_file(Path(path)))
 
     master_output = (
         Path(master_output)
@@ -1034,7 +1246,12 @@ def update_master(
     )
     report_path, report_backup = prepare_report_path(
         report_path,
-        [input_path, master_path, master_output],
+        [
+            input_path,
+            master_path,
+            master_output,
+            _source_quarantine_path(master_output),
+        ],
         force=force,
         backup=not dry_run,
     )
@@ -1097,7 +1314,15 @@ def update_master(
                 }
                 for item in ambiguous + ignored
             ]
-            write_duplicate_report(report_path, [], items)
+            write_duplicate_report(
+                report_path, [], items, invalid_sources
+            )
+        _write_source_quarantine(
+            _source_quarantine_path(master_output),
+            invalid_sources,
+            force=force,
+            dry_run=dry_run,
+        )
 
     return {
         "ok": True,
@@ -1112,10 +1337,17 @@ def update_master(
         "ignored": len(ignored),
         "ambiguous_items": ambiguous,
         "ignored_items": ignored,
+        "invalid_sources": invalid_sources,
+        "invalid_sources_file": (
+            str(_source_quarantine_path(master_output))
+            if invalid_sources
+            else None
+        ),
         "social_issues": social_issues,
         "warnings": warnings,
         "backup": str(backup) if backup else None,
         "visible_backup": str(visible_backup) if visible_backup else None,
+        "input_backups": input_backups,
         "report_backup": str(report_backup) if report_backup else None,
         "dry_run": dry_run,
     }

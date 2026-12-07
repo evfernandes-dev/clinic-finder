@@ -12,6 +12,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from deduplicate import (
     ClinicFinderError,
@@ -43,6 +44,29 @@ def _find_column(headers: list, aliases) -> int:
 
 def _is_confirmed(value) -> bool:
     return normalize_text(value) in CONFIRMED_VALUES
+
+
+def _link_target(value: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if not text.lower().startswith(("http://", "https://")):
+        text = "https://" + text
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return ""
+    if not parts.hostname:
+        return ""
+    return text
+
+
+def _display_domain(value: str) -> str:
+    target = _link_target(value)
+    if not target:
+        return str(value or "")
+    host = (urlsplit(target).hostname or "").lower()
+    return host[4:] if host.startswith("www.") else host
 
 
 def _row_key(name, phone, source) -> tuple:
@@ -163,15 +187,27 @@ def export_xlsx(
             cell.font = header_font
             cell.alignment = Alignment(horizontal="center", vertical="center")
 
+        link_columns = {
+            header_key(header)
+            for header in csv_file.headers
+            if header_key(header) in {"fonte", "instagram", "linkedin"}
+        }
         for row_index, row in enumerate(csv_file.rows, 2):
             for column, value in enumerate(row, 1):
+                header = csv_file.headers[column - 1]
+                key = header_key(header)
+                target = _link_target(value) if key in link_columns else ""
+                display = _display_domain(value) if target else value
                 cell = sheet.cell(
                     row=row_index,
                     column=column,
-                    value=excel_text_value(value),
+                    value=excel_text_value(display),
                 )
                 cell.data_type = "s"
                 cell.alignment = Alignment(vertical="top", wrap_text=True)
+                if target:
+                    cell.hyperlink = target
+                    cell.font = Font(color="0000FF", underline="single")
 
         if phone_col >= 0:
             for row_index in confirmed_rows:

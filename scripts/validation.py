@@ -17,6 +17,7 @@ from deduplicate import (
     deduplicate_records,
     extract_phones,
     normalize_phone,
+    strip_accents,
     write_csv_file,
 )
 
@@ -147,14 +148,44 @@ def _sanitize_social(field: str, value: str) -> str:
     return "" if _social_problem(field, text) else text
 
 
-def _has_whatsapp_evidence(record: dict) -> bool:
+def _whatsapp_link(record: dict) -> str:
     values = [
         clean_value(record.get("whatsapp", "")),
         clean_value(record.get("site", "")),
         clean_value(record.get("url_fonte", "")),
+        clean_value(record.get("whatsapp_evidencia", "")),
     ]
     joined = " ".join(values).lower()
-    return "wa.me" in joined or "api.whatsapp.com" in joined
+    if "wa.me" in joined or "api.whatsapp.com" in joined:
+        return next(
+            value
+            for value in values
+            if "wa.me" in value.lower()
+            or "api.whatsapp.com" in value.lower()
+        )
+    return ""
+
+
+def _explicit_whatsapp_evidence(record: dict) -> str:
+    evidence = clean_value(record.get("whatsapp_evidencia", ""))
+    normalized = re.sub(r"\s+", " ", strip_accents(evidence)).lower()
+    if "whatsapp" not in normalized and "whats app" not in normalized:
+        return ""
+    if any(
+        phrase in normalized
+        for phrase in (
+            "nao e whatsapp",
+            "nao possui whatsapp",
+            "sem whatsapp",
+            "not whatsapp",
+        )
+    ):
+        return ""
+    return evidence
+
+
+def _has_whatsapp_evidence(record: dict) -> bool:
+    return bool(_whatsapp_link(record) or _explicit_whatsapp_evidence(record))
 
 
 def sanitize_record(record: dict) -> tuple:
@@ -176,17 +207,26 @@ def sanitize_record(record: dict) -> tuple:
                 }
             )
         clean[field] = cleaned
-    if (
-        clean_value(clean.get("whatsapp_confirmado", "")).lower() == "sim"
-        and not _has_whatsapp_evidence(clean)
-    ):
-        clean["whatsapp_confirmado"] = "nao_verificado"
-        issues.append(
-            {
-                "campo": "whatsapp_confirmado",
-                "mensagem": "sem evidência wa.me; alterado para nao_verificado",
-            }
-        )
+    if clean_value(clean.get("whatsapp_confirmado", "")).lower() == "sim":
+        link = _whatsapp_link(clean)
+        explicit = _explicit_whatsapp_evidence(clean)
+        if link:
+            if not clean_value(clean.get("whatsapp_evidencia", "")):
+                clean["whatsapp_evidencia"] = link
+        elif explicit:
+            clean["whatsapp_evidencia"] = explicit
+        else:
+            clean["whatsapp_confirmado"] = "nao_verificado"
+            clean["whatsapp_evidencia"] = ""
+            issues.append(
+                {
+                    "campo": "whatsapp_confirmado",
+                    "mensagem": (
+                        "sem link wa.me/api.whatsapp.com nem texto expresso "
+                        "da fonte; alterado para nao_verificado"
+                    ),
+                }
+            )
     if not clean_value(clean.get("tipo", "")):
         clean["tipo"] = "nao_verificado"
     elif clean["tipo"].lower() not in TIPO_VALUES:
@@ -231,7 +271,7 @@ def sanitize_records(records) -> tuple:
     return clean_records, issues
 
 
-def _is_search_result_url(value: str) -> bool:
+def is_search_result_url(value: str) -> bool:
     text = clean_value(value)
     try:
         parts = urlsplit(text)
@@ -239,8 +279,16 @@ def _is_search_result_url(value: str) -> bool:
         return False
     host = (parts.hostname or "").lower()
     path = parts.path.lower()
-    if "google." in host and path.startswith("/search"):
-        return True
+    query = (parts.query or "").lower()
+    if "google." in host or host == "maps.google.com":
+        if path.startswith("/maps/search"):
+            return True
+        if path.startswith("/search"):
+            return True
+        if path.rstrip("/") == "/maps" and (
+            "q=" in query or "query=" in query
+        ):
+            return True
     if "bing.com" in host and path.startswith("/search"):
         return True
     if "duckduckgo.com" in host and path.startswith("/html"):
@@ -287,7 +335,7 @@ def validate_records(records, *, compact: bool = False) -> dict:
                 _issue(position, SEVERITY_WARNING, "url_fonte", name,
                        "url_fonte não é uma URL http(s) absoluta")
             )
-        elif _is_search_result_url(source):
+        elif is_search_result_url(source):
             issues.append(
                 _issue(position, SEVERITY_ERROR, "url_fonte", name,
                        "url_fonte é página de resultados de busca, "
@@ -347,7 +395,8 @@ def validate_records(records, *, compact: bool = False) -> dict:
         elif status == "sim" and not _has_whatsapp_evidence(record):
             issues.append(
                 _issue(position, SEVERITY_WARNING, "whatsapp_confirmado", name,
-                       "whatsapp_confirmado=sim sem evidência wa.me")
+                       "whatsapp_confirmado=sim sem link wa.me nem texto "
+                       "expresso da fonte")
             )
 
         for social_field in ("instagram", "linkedin"):
@@ -437,7 +486,11 @@ def validate_records(records, *, compact: bool = False) -> dict:
     completeness = {}
     total = len(records)
     filled_total = 0
-    columns = COMPACT_FIELDS if compact else STANDARD_COLUMNS
+    columns = [
+        column
+        for column in (COMPACT_FIELDS if compact else STANDARD_COLUMNS)
+        if column != "whatsapp_evidencia"
+    ]
     for column in columns:
         filled = sum(
             1 for record in records if clean_value(record.get(column, ""))

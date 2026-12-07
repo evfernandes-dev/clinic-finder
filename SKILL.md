@@ -4,7 +4,7 @@ description: Find clinics, medical offices, hospitals, UBS and laboratories in a
 license: MIT
 compatibility: Claude Code, OpenCode and other Agent Skills clients. Requires Python 3.9+ and at least one research tool (web search, web fetch, browser MCP or Playwright).
 metadata:
-  version: 2.0.0
+  version: 2.0.1
   author: evfernandes-dev
 ---
 
@@ -28,10 +28,12 @@ data, reviews, personal names, appointments or health information.
 - Never overwrite a CSV without explicit authorization.
 - Every exported row keeps the URL of the public page it came from in
   `fonte` (internal field: `url_fonte`).
-- `whatsapp_confirmado` only says `sim` when the public page explicitly labels
-  the number as WhatsApp or links to `wa.me`/`api.whatsapp.com`. That is source
-  confirmation, not an account-ownership check. Never log in to WhatsApp, send
-  messages or call a third-party verification API to prove it.
+- `whatsapp_confirmado` only says `sim` with a `wa.me`/`api.whatsapp.com` link
+  or when the source expressly says the number is WhatsApp. Copy that evidence
+  into `whatsapp_evidencia`. That is source confirmation, not an
+  account-ownership check. Never log in to WhatsApp, send messages or call a
+  third-party verification API to prove it. Without evidence, use
+  `nao_verificado`.
 - `instagram` must use `instagram.com`; `linkedin` must use `/company/` or
   `/in/`. Invalid profile URLs are cleared from the output and listed in the
   report.
@@ -108,8 +110,8 @@ Create `clinic-finder-tmp/records.json` as a JSON array of objects with exactly
 these fields, using `""` when the value is unknown:
 
 `nome_clinica, especialidade, endereco, bairro, cidade, estado, pais,`
-`telefone, whatsapp, whatsapp_confirmado, email, site, url_fonte, instagram,`
-`linkedin, tipo, status_ativo, verificado_em, observacao`
+`telefone, whatsapp, whatsapp_confirmado, whatsapp_evidencia, email, site,`
+`url_fonte, instagram, linkedin, tipo, status_ativo, verificado_em, observacao`
 
 The visible sheet is exactly:
 `clinica, telefone, email, fonte, instagram, linkedin, observacao`.
@@ -117,7 +119,7 @@ The visible sheet is exactly:
 The master CSV keeps all fields:
 `clinica, telefone, email, fonte, instagram, linkedin, observacao, endereco,`
 `bairro, cidade, estado, pais, especialidade, tipo, status_ativo,`
-`verificado_em, whatsapp_confirmado, whatsapp, site`.
+`verificado_em, whatsapp_confirmado, whatsapp_evidencia, whatsapp, site`.
 
 The master is the source for filtering, deduplication and the green XLSX. Never
 put address, type, status or WhatsApp inside the visible sheet.
@@ -128,13 +130,23 @@ Rules:
 - Branches with different addresses are separate records.
 - `whatsapp` may be the number or a `wa.me` link; never send a message.
 - `whatsapp_confirmado` values:
-  - `sim`: the page links to `wa.me`/`api.whatsapp.com` for that number.
+  - `sim`: the page links to `wa.me`/`api.whatsapp.com` or expressly says the
+    number is WhatsApp; copy the quote/link to `whatsapp_evidencia`.
   - `nao`: the page presents the number as phone only or says it is not
     WhatsApp.
   - `nao_verificado`: there is a phone number but no WhatsApp evidence.
   - Empty: there is no phone number.
+- `whatsapp_evidencia` is the exact public evidence (link or short quote).
+  Never invent a `wa.me` link and never message the number.
 - `site` is the clinic's own site, not the directory page.
 - `url_fonte` is the detail page you read, never a search result page.
+  `google.com/search`, `google.com/maps/search` and equivalent pages are
+  rejected; a specific `google.com/maps/place/...` page is valid.
+- If `fonte`, `instagram` or `linkedin` on an old row is only a domain
+  (`google.com`, `instagram.com`) or empty, `merge` does not add a visible
+  duplicate when name, phone and address do not conflict. `update` replaces
+  the loose domain with the full URL. If the branch is uncertain, record it in
+  the suspects file.
 - `instagram` is `instagram.com/<perfil>`; `linkedin` is
   `linkedin.com/company/<slug>` or `linkedin.com/in/<slug>`.
 - `tipo` and `status_ativo` use only the allowed values above; without
@@ -180,12 +192,13 @@ python "<skill_dir>/scripts/process_csv.py" filter \
   --states SP,BA,RS --progress progresso.json --output-dir por_estado
 ```
 
-Resume by running the same command; `--restart` restarts all states. Use `--prefix` to
-control the base name, `--dry-run` to preview and `--force` only when the user
-authorized overwriting. With `--force`, existing filtered CSV files get a `.bak`
-copy before being rewritten. The script never guesses a location from the
-clinic name. Unknown location never goes into the confirmed file. An empty input
-is an error: no CSV is created.
+Resume by running the same command; `--restart` restarts all states. The
+progress file stores the input SHA-256: if the JSON changes, completed states
+are reprocessed automatically and existing outputs get `.bak` copies before
+being rewritten. Use `--prefix` to control the base name, `--dry-run` to
+preview and `--force` only when the user authorized overwriting. The script
+never guesses a location from the clinic name. Unknown location never goes
+into the confirmed file. An empty input is an error: no CSV is created.
 
 ### 6. Validate before exporting
 
@@ -249,6 +262,12 @@ Run once with `--dry-run`, review `updated`, `ambiguous` and `ignored`, then
 run without `--dry-run`. If more than one row matches, nothing is changed; the
 item is listed in the report. `--force` backs up existing outputs.
 
+`create`, `merge` and `update` remove records whose `fonte` is a search-result
+page from the visible/master outputs. They are listed in `--report` with
+`tipo=fonte_invalida` and saved in `<output>_fontes_invalidas.csv` with the full
+master fields plus `motivo`, so the record is not lost. A specific Maps place
+page is accepted; a Maps search page is not.
+
 For any `--report`: an existing report requires `--force` and gets a `.bak`
 copy. The report path cannot be the input, the existing CSV or the output CSV.
 This applies to `create`, `merge`, `filter`, `update`, `validate` and
@@ -284,10 +303,26 @@ python "<skill_dir>/scripts/export_xlsx.py" \
 ```
 
 The exporter writes only the 7 visible columns, with a black header. It fills
-the phone cell green when the master says `whatsapp_confirmado = sim`. It
-requires `openpyxl`, which is optional; ask the user before installing it.
-Without `openpyxl`, keep the CSV and use Excel conditional formatting on the
-master. The XLSX does not prove the WhatsApp account exists.
+the phone cell green when the master says `whatsapp_confirmado = sim`. In the
+XLSX, `fonte`, `instagram` and `linkedin` display only the domain but are blue,
+underlined hyperlinks to the full URL; the CSV keeps the full URL. It requires
+`openpyxl`, which is optional; ask the user before installing it. Without
+`openpyxl`, keep the CSV and use Excel conditional formatting on the master.
+The XLSX does not prove the WhatsApp account exists.
+
+To import an existing visible XLSX, recover the hyperlink targets and green
+phones, and generate CSV + master:
+
+```bash
+python "<skill_dir>/scripts/import_xlsx.py" \
+  --input "planilha.xlsx" \
+  --output "planilha_importada.csv" \
+  --master "planilha_importada_master.csv"
+```
+
+The import keeps the full URL behind each link, reads green phone cells as
+`whatsapp_confirmado = sim` with `whatsapp_evidencia`, and never sends a
+message.
 
 ### 8. Report
 
@@ -335,7 +370,8 @@ Do not deliver a CSV until all checks pass:
 - Every confirmed row's city/neighborhood is visible on its source page.
 - No phone, WhatsApp, email or specialty was inferred.
 - Every `whatsapp_confirmado` is `sim`, `nao`, `nao_verificado` or empty.
-  `sim` only appears with a `wa.me`/`api.whatsapp.com` evidence link.
+  `sim` only appears with a `wa.me`/`api.whatsapp.com` link or an express
+  `whatsapp_evidencia` quote from the source.
 - `tipo` and `status_ativo` use allowed values; without official-site/CNES
   evidence, `status_ativo = nao_verificado`.
 - `instagram`/`linkedin` passed URL validation or are empty.
@@ -344,6 +380,8 @@ Do not deliver a CSV until all checks pass:
   has the full schema.
 - If green highlighting was requested, the `.xlsx` exists, has a black header
   and confirmed phone cells are green.
+- XLSX link columns show the domain, are blue/underlined and open the full URL;
+  the CSV and master keep the full URL.
 - Counts in the summary match the files; no record was silently dropped.
 - An existing CSV is untouched and the output is a new file.
 

@@ -26,13 +26,17 @@ def clean_record(**overrides):
         estado="PE",
         pais="Brasil",
         telefone="(81) 3333-4444",
-        whatsapp="(81) 99999-8888",
+        whatsapp="https://wa.me/5581999998888",
         email="contato@exemplo.example",
         site="https://exemplo.example",
         url_fonte="https://fonte.example/clinica",
         instagram="https://instagram.com/exemplo",
         linkedin="https://linkedin.com/company/exemplo",
         whatsapp_confirmado="sim",
+        tipo="clinica",
+        status_ativo="sim",
+        verificado_em="2026-12-07",
+        observacao="manter",
     )
     base.update(overrides)
     return base

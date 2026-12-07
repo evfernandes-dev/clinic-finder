@@ -136,7 +136,8 @@ site + nome sem endereço. Telefone + endereço sem nome igual, mesmo nome +
 telefone com fonte diferente/ausente, e mesmo nome + telefone com endereços
 diferentes ficam como suspeitos. Duplicata suspeita é mantida e listada em
 `suspected_duplicates`. Endereços com números diferentes (`500` e `5000`) não
-são iguais. Se o CSV antigo não tem endereço, a fonte é o desempate.
+são iguais. Se a linha antiga não tem endereço, a dúvida vai para o arquivo de
+suspeitos (`--suspects`), sem descartar a antiga nem duplicar a nova.
 
 ### Duplicata removida que deveria ficar
 
@@ -145,10 +146,10 @@ endereço precisa ser diferente na fonte. Não force a remoção manualmente.
 
 ### O CSV existente ganhou colunas demais
 
-`--add-missing-columns` adiciona todas as 15 colunas internas. Para manter o
-modelo compacto de 8 colunas, use `--add-compact-columns`; ele adiciona apenas
-o que falta no modelo (`whatsapp_confirmado` e `endereco`, na prática) e preserva
-a ordem antiga.
+O merge atual preserva exatamente as colunas visíveis existentes. Endereço,
+tipo, status e WhatsApp ficam no `_master.csv`; não use `--add-*columns`. Se um
+comando antigo adicionou colunas, remova-as da planilha visível e mantenha os
+dados no mestre.
 
 ## WhatsApp e XLSX
 
@@ -159,7 +160,8 @@ CSV não guarda cor de célula. O CSV mostra o status (`sim`, `nao`,
 
 ```bash
 python "<skill_dir>/scripts/export_xlsx.py" \
-  --input "clinicas.csv" --output "clinicas.xlsx"
+  --input "clinicas.csv" --master "clinicas_master.csv" \
+  --output "clinicas.xlsx"
 ```
 
 Se aparecer erro de `openpyxl`, ele é opcional. Peça autorização para instalar
@@ -167,8 +169,8 @@ Se aparecer erro de `openpyxl`, ele é opcional. Peça autorização para instal
 
 ### Posso confirmar se o número realmente tem WhatsApp?
 
-Só até onde a fonte pública mostra. `sim` significa "a página diz WhatsApp ou
-linka `wa.me`", não uma verificação de conta. Não faça login no WhatsApp, não
+Só até onde a fonte pública mostra. `sim` exige link `wa.me`/
+`api.whatsapp.com`; não é verificação de conta. Não faça login no WhatsApp, não
 envie mensagem e não use API de terceiros para testar o número.
 
 ## Ferramentas e fontes

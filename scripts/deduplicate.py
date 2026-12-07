@@ -35,31 +35,69 @@ STANDARD_COLUMNS = [
     "instagram",
     "linkedin",
     "whatsapp_confirmado",
+    "tipo",
+    "status_ativo",
+    "verificado_em",
+    "observacao",
 ]
 
-# Formato enxuto do CSV final. As demais colunas continuam disponíveis no
-# JSON para filtro geográfico e deduplicação.
-DEFAULT_COLUMNS = [
+# Planilha visível: exatamente as colunas que o usuário abre no dia a dia.
+VISIBLE_COLUMNS = [
     "clinica",
     "telefone",
-    "whatsapp_confirmado",
     "email",
     "fonte",
     "instagram",
     "linkedin",
-    "endereco",
+    "observacao",
 ]
 
-# Cabeçalho do CSV final -> campo interno usado no JSON e na deduplicação.
+# CSV mestre: guarda tudo que a planilha visível não deve mostrar.
+MASTER_COLUMNS = [
+    "clinica",
+    "telefone",
+    "email",
+    "fonte",
+    "instagram",
+    "linkedin",
+    "observacao",
+    "endereco",
+    "bairro",
+    "cidade",
+    "estado",
+    "pais",
+    "especialidade",
+    "tipo",
+    "status_ativo",
+    "verificado_em",
+    "whatsapp_confirmado",
+    "whatsapp",
+    "site",
+]
+
+DEFAULT_COLUMNS = VISIBLE_COLUMNS
+
+# Cabeçalho do CSV (visível ou mestre) -> campo interno.
 OUTPUT_FIELD_MAP = {
     "clinica": "nome_clinica",
     "telefone": "telefone",
-    "whatsapp_confirmado": "whatsapp_confirmado",
     "email": "email",
     "fonte": "url_fonte",
     "instagram": "instagram",
     "linkedin": "linkedin",
+    "observacao": "observacao",
     "endereco": "endereco",
+    "bairro": "bairro",
+    "cidade": "cidade",
+    "estado": "estado",
+    "pais": "pais",
+    "especialidade": "especialidade",
+    "tipo": "tipo",
+    "status_ativo": "status_ativo",
+    "verificado_em": "verificado_em",
+    "whatsapp_confirmado": "whatsapp_confirmado",
+    "whatsapp": "whatsapp",
+    "site": "site",
 }
 
 FIELD_ALIASES = {
@@ -161,6 +199,38 @@ FIELD_ALIASES = {
         "confirmacao_whatsapp",
         "whatsapp_confirmed",
     ],
+    "tipo": [
+        "tipo",
+        "type",
+        "categoria",
+        "category",
+        "tipo_estabelecimento",
+        "tipo_de_estabelecimento",
+    ],
+    "status_ativo": [
+        "status_ativo",
+        "ativo",
+        "status",
+        "situacao",
+        "active",
+        "active_status",
+    ],
+    "verificado_em": [
+        "verificado_em",
+        "verificado",
+        "data_verificacao",
+        "verificado_em_data",
+        "last_verified",
+        "verified_at",
+    ],
+    "observacao": [
+        "observacao",
+        "observacoes",
+        "nota",
+        "notas",
+        "notes",
+        "comentario",
+    ],
 }
 
 LEGAL_SUFFIXES = {
@@ -192,7 +262,9 @@ PHONE_COLUMN_KEYS = frozenset(
         "whats_app",
     }
 )
-PHONE_TEXT_RE = re.compile(r"^\+\s*\d[\d\s()./-]*$")
+PHONE_TEXT_RE = re.compile(
+    r"^\+\s*\d[\d\s()./-]*(?:\s*;\s*\+?\d[\d\s()./-]*)*$"
+)
 PHONE_RUN_RE = re.compile(r"\+?\d[\d\s().-]{6,}\d")
 REPORT_HEADERS = [
     "tipo",
@@ -472,9 +544,14 @@ def exact_reason(identity_a: ClinicIdentity, identity_b: ClinicIdentity) -> str:
     if same_name and same_address:
         return "mesmo nome e endereço"
     if same_name and same_phones and not address_conflict and same_source:
+        if not identity_a.address or not identity_b.address:
+            return (
+                "mesmo nome, telefone e fonte, mas endereço ausente "
+                "(possível filial)"
+            )
         return "mesmo nome, telefone e fonte"
-    if same_site and same_address:
-        return "mesmo site e endereço"
+    if same_site and same_address and same_name:
+        return "mesmo site, nome e endereço"
     if same_site and same_name and not identity_a.address and not identity_b.address:
         return "mesmo site e nome, sem endereço"
     return ""
@@ -781,6 +858,14 @@ def _heuristic_field(key: str) -> str:
         return "instagram"
     if key.startswith(("linkedin", "linked_in")):
         return "linkedin"
+    if key.startswith(("tipo", "categoria", "category", "type")):
+        return "tipo"
+    if key.startswith(("status_ativo", "ativo", "situacao", "active")):
+        return "status_ativo"
+    if key.startswith(("verificado_em", "verificado", "data_verificacao")):
+        return "verificado_em"
+    if key.startswith(("observacao", "observacoes", "nota", "notes")):
+        return "observacao"
     if key.startswith(("fonte", "source", "url_fonte", "origem", "url_origem")):
         return "url_fonte"
     if key.startswith(("clinica", "clinic", "nome", "name")):
@@ -856,6 +941,10 @@ def record_from_row(headers: Sequence[str], row: Sequence[Any], mapping: dict) -
             continue
         if index < len(row) and not record[field]:
             record[field] = clean_value(row[index])
+    if not record["tipo"]:
+        record["tipo"] = "nao_verificado"
+    if not record["status_ativo"]:
+        record["status_ativo"] = "nao_verificado"
     return record
 
 
@@ -868,6 +957,10 @@ def map_record_to_standard(record: dict) -> dict:
         field = key_to_field.get(str(key))
         if field and not standard[field]:
             standard[field] = clean_value(value)
+    if not standard["tipo"]:
+        standard["tipo"] = "nao_verificado"
+    if not standard["status_ativo"]:
+        standard["status_ativo"] = "nao_verificado"
     return standard
 
 
@@ -962,8 +1055,8 @@ def sample_items(items: Sequence[dict], limit: int = 50) -> list:
 
 
 def output_headers(full: bool = False) -> list:
-    """Headers for the final CSV: compact model by default, full schema if asked."""
-    return list(STANDARD_COLUMNS if full else DEFAULT_COLUMNS)
+    """Headers for the visible sheet, or the master schema when full=True."""
+    return list(MASTER_COLUMNS if full else VISIBLE_COLUMNS)
 
 
 def build_output_row(record: dict, headers: Sequence[str]) -> list:

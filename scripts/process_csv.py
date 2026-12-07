@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Create a clinic CSV, split it by location, validate it or merge new rows.
 
-Default CSV columns:
-clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin
+Visible sheet:
+clinica, telefone, email, fonte, instagram, linkedin, observacao
+
+Master CSV:
+the visible fields plus endereco, bairro, cidade, estado, pais,
+especialidade, tipo, status_ativo, verificado_em, whatsapp_confirmado,
+whatsapp and site.
 
 Internal fields (JSON):
 nome_clinica, especialidade, endereco, bairro, cidade, estado, pais,
 telefone, whatsapp, email, site, url_fonte, instagram, linkedin,
-whatsapp_confirmado
+whatsapp_confirmado, tipo, status_ativo, verificado_em, observacao
 
 The scripts only manipulate CSV/JSON files. Research is performed by the agent.
 """
@@ -21,18 +26,21 @@ from pathlib import Path
 
 from deduplicate import (
     DEFAULT_COLUMNS,
+    MASTER_COLUMNS,
     OUTPUT_FIELD_MAP,
     STANDARD_COLUMNS,
+    VISIBLE_COLUMNS,
     ClinicFinderError,
     ColumnMappingError,
     backup_file,
+    build_identity,
     build_output_row,
     clean_value,
     deduplicate_records,
     header_key,
     map_headers,
     map_record_to_standard,
-    output_headers,
+    normalize_text,
     prepare_report_path,
     read_csv_file,
     record_from_row,
@@ -42,6 +50,7 @@ from deduplicate import (
     write_duplicate_report,
 )
 from locate import (
+    BR_STATES,
     CONFIRMED,
     OUTSIDE,
     UNVERIFIED,
@@ -50,7 +59,11 @@ from locate import (
     parse_location,
     split_records,
 )
-from validation import validate_records, write_issues_report
+from validation import (
+    sanitize_records,
+    validate_records,
+    write_issues_report,
+)
 
 BUCKET_SUFFIXES = {
     CONFIRMED: "confirmados",
@@ -68,6 +81,62 @@ FILTER_REPORT_HEADERS = [
     "endereco",
     "url_fonte",
 ]
+
+
+def _master_path_for(visible_path) -> Path:
+    visible_path = Path(visible_path)
+    return visible_path.with_name(
+        visible_path.stem + "_master" + visible_path.suffix
+    )
+
+
+def _sanitize_input(records):
+    clean, issues = sanitize_records(records)
+    warnings = [
+        f"{issue['campo']}: {issue['mensagem']}" for issue in issues
+    ]
+    return clean, issues, warnings
+
+
+def _write_visible(path, headers, records):
+    rows = [build_output_row(record, headers) for record in records]
+    write_csv_file(path, headers, rows)
+
+
+def _write_master(path, records):
+    rows = [build_output_row(record, MASTER_COLUMNS) for record in records]
+    write_csv_file(path, MASTER_COLUMNS, rows)
+
+
+def _write_suspects(path, exact, suspected, *, force=False, dry_run=False):
+    if not path:
+        return None
+    path = Path(path)
+    if path.exists() and not force:
+        raise ClinicFinderError(
+            f"O arquivo de suspeitos já existe: {path}. Use --force."
+        )
+    suspect_exact = [
+        item
+        for item in exact
+        if "ausente" in item.get("motivo", "")
+        or "filial" in item.get("motivo", "")
+    ]
+    if not dry_run:
+        if path.exists():
+            backup_file(path)
+        write_duplicate_report(path, suspect_exact, suspected)
+    return str(path)
+
+
+def _mapped_row(record, headers, mapping):
+    positions = {header: index for index, header in enumerate(headers)}
+    row = [""] * len(headers)
+    for field, header in mapping.items():
+        index = positions.get(header)
+        if index is not None:
+            row[index] = clean_value(record.get(field, ""))
+    return row
 
 
 def _extract_json_records(data) -> list:
@@ -172,71 +241,100 @@ def create_csv(
     input_path,
     output_path,
     *,
+    master_path=None,
+    suspects_path=None,
     force: bool = False,
     dry_run: bool = False,
     report_path=None,
     full: bool = False,
 ) -> dict:
+    input_path = Path(input_path)
     records, warnings = read_records_input(input_path)
+    if input_path.suffix.lower() in (".csv", ".tsv"):
+        companion = _master_path_for(input_path)
+        if companion.exists():
+            records, warnings = read_records_input(companion)
     if not records:
         raise ClinicFinderError(
             "Nenhum registro encontrado; nenhum CSV foi criado."
         )
+    records, social_issues, social_warnings = _sanitize_input(records)
+    warnings.extend(social_warnings)
     warnings.extend(_quality_warnings(records))
     outcome = deduplicate_records(records)
     output_path = Path(output_path)
-    headers = output_headers(full)
+    master_path = Path(master_path) if master_path else _master_path_for(output_path)
+    if output_path.resolve() == master_path.resolve():
+        raise ClinicFinderError(
+            "O CSV visível e o CSV mestre precisam ter caminhos diferentes."
+        )
+    headers = MASTER_COLUMNS if full else VISIBLE_COLUMNS
     report_path, report_backup = prepare_report_path(
         report_path,
-        [input_path, output_path],
+        [input_path, output_path, master_path],
         force=force,
         backup=not dry_run,
     )
     backup = None
+    master_backup = None
 
     if not dry_run:
-        if output_path.exists():
-            if not force:
-                raise ClinicFinderError(
-                    f"O arquivo de saída já existe: {output_path}. "
-                    "Use 'merge' para adicionar a um CSV existente ou "
-                    "--force após autorização explícita."
-                )
-            backup = backup_file(output_path)
-        rows = [
-            build_output_row(record, headers) for record in outcome.unique
-        ]
-        write_csv_file(output_path, headers, rows)
+        for path in (output_path, master_path):
+            if path.exists():
+                if not force:
+                    raise ClinicFinderError(
+                        f"O arquivo de saída já existe: {path}. "
+                        "Use 'merge' para adicionar a um CSV existente ou "
+                        "--force após autorização explícita."
+                    )
+                if path == output_path:
+                    backup = backup_file(path)
+                else:
+                    master_backup = backup_file(path)
+        _write_visible(output_path, headers, outcome.unique)
+        _write_master(master_path, outcome.unique)
         if report_path:
             write_duplicate_report(
                 report_path,
                 outcome.exact_duplicates,
                 outcome.suspected_duplicates,
             )
+        _write_suspects(
+            suspects_path,
+            outcome.exact_duplicates,
+            outcome.suspected_duplicates,
+            force=force,
+            dry_run=dry_run,
+        )
 
     return {
         "ok": True,
         "mode": "create",
         "input": str(input_path),
         "output": str(output_path),
+        "master": str(master_path),
+        "suspects": str(suspects_path) if suspects_path else None,
         "records_received": len(records),
         "records_written": len(outcome.unique),
         "exact_duplicates_removed": len(outcome.exact_duplicates),
         "suspected_duplicates_kept": len(outcome.suspected_duplicates),
         "columns": headers,
+        "master_columns": MASTER_COLUMNS,
         "full_schema": full,
         "delimiter": ",",
         "encoding": "utf-8-sig",
         "warnings": warnings,
+        "social_issues": social_issues,
         "exact_duplicates": sample_items(outcome.exact_duplicates),
         "suspected_duplicates": sample_items(outcome.suspected_duplicates),
         "backup": str(backup) if backup else None,
+        "master_backup": str(master_backup) if master_backup else None,
         "report_backup": str(report_backup) if report_backup else None,
         "dry_run": dry_run,
     }
 
 
-def merge_csv(
+def _legacy_merge_csv(
     input_path,
     into_path,
     *,
@@ -419,6 +517,156 @@ def merge_csv(
     }
 
 
+def merge_csv(
+    input_path,
+    into_path,
+    *,
+    master_path=None,
+    output_path=None,
+    master_output=None,
+    suspects_path=None,
+    force: bool = False,
+    add_missing_columns: bool = False,
+    add_compact_columns: bool = False,
+    column_maps=None,
+    dry_run: bool = False,
+    report_path=None,
+) -> dict:
+    input_path = Path(input_path)
+    into_path = Path(into_path)
+    master_input = (
+        Path(master_path) if master_path else _master_path_for(into_path)
+    )
+    existing = read_csv_file(into_path)
+    mapping, unmapped = map_headers(existing.headers, overrides=column_maps)
+    if not mapping:
+        raise ColumnMappingError(
+            "Nenhuma coluna do CSV visível foi reconhecida. "
+            "Use inspect e --map após confirmação."
+        )
+
+    new_records, warnings = read_records_input(input_path)
+    new_records, social_issues, social_warnings = _sanitize_input(new_records)
+    warnings.extend(social_warnings)
+    warnings.extend(_quality_warnings(new_records))
+
+    if master_input.exists():
+        master_file = read_csv_file(master_input)
+        master_mapping, master_unmapped = map_headers(master_file.headers)
+        if not master_mapping:
+            raise ColumnMappingError(
+                "Nenhuma coluna do CSV mestre foi reconhecida."
+            )
+        master_records = [
+            record_from_row(master_file.headers, row, master_mapping)
+            for row in master_file.rows
+        ]
+    else:
+        master_mapping = mapping
+        master_unmapped = unmapped
+        master_records = [
+            record_from_row(existing.headers, row, mapping)
+            for row in existing.rows
+        ]
+
+    accepted, exact, suspected = split_new_records(
+        master_records, new_records
+    )
+
+    if output_path is None:
+        output_path = into_path.with_name(
+            into_path.stem + "_atualizado" + into_path.suffix
+        )
+    else:
+        output_path = Path(output_path)
+    if master_output is None:
+        master_output = _master_path_for(output_path)
+    else:
+        master_output = Path(master_output)
+    if output_path.resolve() == master_output.resolve():
+        raise ClinicFinderError(
+            "O CSV visível e o CSV mestre precisam ter caminhos diferentes."
+        )
+
+    report_path, report_backup = prepare_report_path(
+        report_path,
+        [input_path, into_path, master_input, output_path, master_output],
+        force=force,
+        backup=not dry_run,
+    )
+
+    for path in (output_path, master_output):
+        if path.exists() and not force:
+            raise ClinicFinderError(
+                f"O arquivo de saída já existe: {path}. Use --force "
+                "após autorização explícita do usuário."
+            )
+
+    visible_rows = [list(row) for row in existing.rows]
+    for record in accepted:
+        visible_rows.append(_mapped_row(record, existing.headers, mapping))
+    master_rows = [
+        build_output_row(record, MASTER_COLUMNS)
+        for record in master_records + accepted
+    ]
+
+    backup = None
+    master_backup = None
+    if not dry_run:
+        if output_path.exists():
+            backup = backup_file(output_path)
+        if master_output.exists():
+            master_backup = backup_file(master_output)
+        write_csv_file(
+            output_path,
+            existing.headers,
+            visible_rows,
+            delimiter=existing.delimiter,
+            newline=existing.newline,
+            bom=True,
+        )
+        write_csv_file(master_output, MASTER_COLUMNS, master_rows)
+        if report_path:
+            write_duplicate_report(report_path, exact, suspected)
+        _write_suspects(
+            suspects_path, exact, suspected, force=force, dry_run=dry_run
+        )
+
+    return {
+        "ok": True,
+        "mode": "merge",
+        "input": str(input_path),
+        "existing": str(into_path),
+        "master": str(master_input),
+        "output": str(output_path),
+        "master_output": str(master_output),
+        "suspects": str(suspects_path) if suspects_path else None,
+        "existing_records": len(existing.rows),
+        "master_records": len(master_records),
+        "new_records_received": len(new_records),
+        "added": len(accepted),
+        "skipped_exact_duplicates": len(exact),
+        "suspected_duplicates_kept": len(suspected),
+        "final_records": len(existing.rows) + len(accepted),
+        "columns_mapped": mapping,
+        "columns_unmapped": unmapped,
+        "master_columns_mapped": master_mapping,
+        "master_columns_unmapped": master_unmapped,
+        "added_columns": [],
+        "compact_columns": False,
+        "output_columns": list(existing.headers),
+        "master_columns": MASTER_COLUMNS,
+        "warnings": warnings,
+        "social_issues": social_issues,
+        "exact_duplicates": sample_items(exact),
+        "suspected_duplicates": sample_items(suspected),
+        "backup": str(backup) if backup else None,
+        "master_backup": str(master_backup) if master_backup else None,
+        "report_backup": str(report_backup) if report_backup else None,
+        "dry_run": dry_run,
+    }
+
+
 def _record_label(record: dict) -> str:
     return clean_value(record.get("nome_clinica", "")) or "(sem nome)"
 
@@ -443,12 +691,29 @@ def _filter_samples(details, bucket: str, limit: int = 20) -> list:
     return samples
 
 
+def _type_matches(record, types) -> bool:
+    if not types:
+        return True
+    value = normalize_text(record.get("tipo", "") or "nao_verificado")
+    return value in {normalize_text(item) for item in types}
+
+
+def _specialty_matches(record, specialty) -> bool:
+    if not specialty:
+        return True
+    wanted = normalize_text(specialty)
+    have = normalize_text(record.get("especialidade", ""))
+    return bool(wanted and wanted in have)
+
+
 def filter_csv(
     input_path,
     spec: LocationSpec,
     *,
     output_dir=".",
     prefix=None,
+    specialty=None,
+    type_filter=None,
     force: bool = False,
     dry_run: bool = False,
     report_path=None,
@@ -465,21 +730,44 @@ def filter_csv(
             "O arquivo de entrada não contém registros; "
             "nenhum CSV foi criado."
         )
+    records, social_issues, social_warnings = _sanitize_input(records)
+    warnings.extend(social_warnings)
 
-    outcome = split_records(records, spec)
+    type_values = [
+        item.strip() for item in (type_filter or []) if item.strip()
+    ]
+    filtered = []
+    excluded = []
+    for record in records:
+        if _type_matches(record, type_values) and _specialty_matches(
+            record, specialty
+        ):
+            filtered.append(record)
+        else:
+            excluded.append(record)
+
+    outcome = split_records(filtered, spec)
     prefix = prefix or default_prefix(spec)
     output_dir = Path(output_dir)
     targets = {
         bucket: output_dir / f"{prefix}_{suffix}.csv"
         for bucket, suffix in BUCKET_SUFFIXES.items()
     }
+    excluded_target = output_dir / f"{prefix}_fora_do_filtro.csv"
+    master_targets = {
+        bucket: _master_path_for(path) for bucket, path in targets.items()
+    }
+    all_targets = list(targets.values()) + list(master_targets.values())
+    if excluded:
+        all_targets.append(excluded_target)
+        all_targets.append(_master_path_for(excluded_target))
     report_path, report_backup = prepare_report_path(
         report_path,
-        [input_path, *targets.values()],
+        [input_path, *all_targets],
         force=force,
         backup=not dry_run,
     )
-    existing = [str(path) for path in targets.values() if path.exists()]
+    existing = [str(path) for path in all_targets if path.exists()]
     if existing and not force:
         message = (
             "Arquivo(s) de saída já existe(m): "
@@ -497,8 +785,9 @@ def filter_csv(
         OUTSIDE: outcome.outside,
         UNVERIFIED: outcome.unverified,
     }
-    headers = output_headers(full)
+    headers = MASTER_COLUMNS if full else VISIBLE_COLUMNS
     outputs = {suffix: None for suffix in BUCKET_SUFFIXES.values()}
+    masters = {suffix: None for suffix in BUCKET_SUFFIXES.values()}
     backups = {}
     if not dry_run:
         for bucket, path in targets.items():
@@ -507,12 +796,23 @@ def filter_csv(
                 continue
             if path.exists():
                 backups[str(path)] = str(backup_file(path))
-            rows = [
-                build_output_row(record, headers)
-                for record in bucket_records
-            ]
-            write_csv_file(path, headers, rows)
+            master_path = master_targets[bucket]
+            if master_path.exists():
+                backups[str(master_path)] = str(backup_file(master_path))
+            _write_visible(path, headers, bucket_records)
+            _write_master(master_path, bucket_records)
             outputs[BUCKET_SUFFIXES[bucket]] = str(path)
+            masters[BUCKET_SUFFIXES[bucket]] = str(master_path)
+        if excluded:
+            if excluded_target.exists():
+                backups[str(excluded_target)] = str(backup_file(excluded_target))
+            excluded_master = _master_path_for(excluded_target)
+            if excluded_master.exists():
+                backups[str(excluded_master)] = str(
+                    backup_file(excluded_master)
+                )
+            _write_visible(excluded_target, headers, excluded)
+            _write_master(excluded_master, excluded)
 
     report = None
     if report_path:
@@ -547,14 +847,276 @@ def filter_csv(
         "confirmed": len(outcome.confirmed),
         "outside_area": len(outcome.outside),
         "unverified": len(outcome.unverified),
+        "excluded": len(excluded),
         "prefix": prefix,
         "outputs": outputs,
+        "masters": masters,
         "backups": backups,
+        "social_issues": social_issues,
         "report": report,
         "report_backup": str(report_backup) if report_backup else None,
         "warnings": warnings,
         "outside_samples": _filter_samples(outcome.details, OUTSIDE),
         "unverified_samples": _filter_samples(outcome.details, UNVERIFIED),
+        "dry_run": dry_run,
+    }
+
+
+def filter_states(
+    input_path,
+    states,
+    *,
+    output_dir=".",
+    progress_path=None,
+    force: bool = False,
+    dry_run: bool = False,
+    specialty=None,
+    type_filter=None,
+    restart: bool = False,
+) -> dict:
+    state_list = []
+    for state in states:
+        code = state.strip().upper()
+        if not code:
+            continue
+        if code not in BR_STATES:
+            raise ClinicFinderError(f"UF desconhecida: {code}")
+        if code not in state_list:
+            state_list.append(code)
+    if not state_list:
+        raise ClinicFinderError("Informe pelo menos uma UF em --states.")
+
+    output_dir = Path(output_dir)
+    progress_path = (
+        Path(progress_path)
+        if progress_path
+        else output_dir / "filter_progress.json"
+    )
+    progress = {"states": {}}
+    if progress_path.exists() and not restart:
+        try:
+            progress = json.loads(progress_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ClinicFinderError(
+                f"Progresso inválido em {progress_path}: {exc}"
+            ) from exc
+    if restart:
+        progress = {"states": {}}
+    progress.setdefault("states", {})
+
+    results = {}
+    for code in state_list:
+        current = progress["states"].get(code, {})
+        if current.get("status") == "done" and not restart:
+            results[code] = {**current, "status": "skipped"}
+            continue
+        summary = filter_csv(
+            input_path,
+            LocationSpec(state=code),
+            output_dir=output_dir,
+            prefix=f"clinicas_{code}",
+            specialty=specialty,
+            type_filter=type_filter,
+            force=force,
+            dry_run=dry_run,
+        )
+        record = {
+            "status": "done",
+            "confirmed": summary["confirmed"],
+            "outputs": summary["outputs"],
+            "masters": summary["masters"],
+        }
+        results[code] = record
+        progress["states"][code] = record
+        if not dry_run:
+            progress_path.parent.mkdir(parents=True, exist_ok=True)
+            progress_path.write_text(
+                json.dumps(progress, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+
+    return {
+        "ok": True,
+        "mode": "filter_states",
+        "input": str(input_path),
+        "states": state_list,
+        "progress": str(progress_path),
+        "results": results,
+        "dry_run": dry_run,
+    }
+
+
+def _update_candidate(existing: dict, new: dict) -> bool:
+    a = build_identity(existing)
+    b = build_identity(new)
+    same_name = bool(a.name and a.name == b.name)
+    same_address = dd_addresses_match(a, b)
+    same_phones = bool(a.phones & b.phones)
+    same_source = bool(a.source and a.source == b.source)
+    if same_name and same_address:
+        return True
+    if same_name and same_phones:
+        return True
+    return bool(same_phones and same_source)
+
+
+def dd_addresses_match(a, b) -> bool:
+    from deduplicate import _addresses_match
+
+    return _addresses_match(a.address, b.address, a.city, b.city)
+
+
+def update_master(
+    master_path,
+    input_path,
+    *,
+    visible_path=None,
+    master_output=None,
+    visible_output=None,
+    force: bool = False,
+    dry_run: bool = False,
+    report_path=None,
+) -> dict:
+    master_path = Path(master_path)
+    master_file = read_csv_file(master_path)
+    mapping, unmapped = map_headers(master_file.headers)
+    if not mapping:
+        raise ColumnMappingError("Nenhuma coluna do CSV mestre foi reconhecida.")
+    master_records = [
+        record_from_row(master_file.headers, row, mapping)
+        for row in master_file.rows
+    ]
+    incoming, warnings = read_records_input(input_path)
+    incoming, social_issues, social_warnings = _sanitize_input(incoming)
+    warnings.extend(social_warnings)
+
+    updated = 0
+    ambiguous = []
+    ignored = []
+    for position, new in enumerate(incoming, 1):
+        candidates = [
+            index
+            for index, existing in enumerate(master_records)
+            if _update_candidate(existing, new)
+        ]
+        if len(candidates) != 1:
+            item = {
+                "index": position,
+                "nome_clinica": _record_label(new),
+                "motivo": (
+                    "nenhuma linha correspondente"
+                    if not candidates
+                    else f"{len(candidates)} linhas possíveis; não alterado"
+                ),
+            }
+            if candidates:
+                ambiguous.append(item)
+            else:
+                ignored.append(item)
+            continue
+        target = master_records[candidates[0]]
+        changed = False
+        for field in STANDARD_COLUMNS:
+            if not clean_value(target.get(field, "")) and clean_value(
+                new.get(field, "")
+            ):
+                target[field] = clean_value(new[field])
+                changed = True
+        if changed:
+            updated += 1
+
+    master_output = (
+        Path(master_output)
+        if master_output
+        else master_path.with_name(
+            master_path.stem + "_atualizado" + master_path.suffix
+        )
+    )
+    report_path, report_backup = prepare_report_path(
+        report_path,
+        [input_path, master_path, master_output],
+        force=force,
+        backup=not dry_run,
+    )
+    if master_output.exists() and not force:
+        raise ClinicFinderError(
+            f"O arquivo de saída já existe: {master_output}. Use --force."
+        )
+
+    visible_headers = None
+    visible_mapping = None
+    if visible_path:
+        visible_path = Path(visible_path)
+        visible_output = (
+            Path(visible_output)
+            if visible_output
+            else visible_path.with_name(
+                visible_path.stem + "_atualizado" + visible_path.suffix
+            )
+        )
+        if visible_output.exists() and not force:
+            raise ClinicFinderError(
+                f"O arquivo de saída já existe: {visible_output}. Use --force."
+            )
+        visible_file = read_csv_file(visible_path)
+        visible_headers = list(visible_file.headers)
+        visible_mapping, _ = map_headers(visible_headers)
+
+    backup = None
+    visible_backup = None
+    if not dry_run:
+        if master_output.exists():
+            backup = backup_file(master_output)
+        write_csv_file(
+            master_output,
+            MASTER_COLUMNS,
+            [build_output_row(record, MASTER_COLUMNS) for record in master_records],
+        )
+        if visible_output:
+            if visible_output.exists():
+                visible_backup = backup_file(visible_output)
+            visible_rows = [
+                _mapped_row(record, visible_headers, visible_mapping)
+                for record in master_records
+            ]
+            write_csv_file(
+                visible_output,
+                visible_headers,
+                visible_rows,
+                delimiter=visible_file.delimiter,
+                newline=visible_file.newline,
+                bom=True,
+            )
+        if report_path:
+            items = [
+                {
+                    "index": item["index"],
+                    "motivo": item["motivo"],
+                    "nome_clinica": item["nome_clinica"],
+                    "nome_relacionado": "",
+                }
+                for item in ambiguous + ignored
+            ]
+            write_duplicate_report(report_path, [], items)
+
+    return {
+        "ok": True,
+        "mode": "update",
+        "input": str(input_path),
+        "master": str(master_path),
+        "master_output": str(master_output),
+        "visible": str(visible_path) if visible_path else None,
+        "visible_output": str(visible_output) if visible_output else None,
+        "updated": updated,
+        "ambiguous": len(ambiguous),
+        "ignored": len(ignored),
+        "ambiguous_items": ambiguous,
+        "ignored_items": ignored,
+        "social_issues": social_issues,
+        "warnings": warnings,
+        "backup": str(backup) if backup else None,
+        "visible_backup": str(visible_backup) if visible_backup else None,
+        "report_backup": str(report_backup) if report_backup else None,
         "dry_run": dry_run,
     }
 
@@ -570,8 +1132,8 @@ def _is_compact_csv(path) -> bool:
     keys = {header_key(header) for header in csv_file.headers}
     return (
         "clinica" in keys
-        and "whatsapp_confirmado" in keys
         and "cidade" not in keys
+        and "endereco" not in keys
     )
 
 
@@ -700,12 +1262,19 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument(
         "--input", required=True, help="JSON, JSONL or CSV de origem"
     )
-    create.add_argument("--output", required=True, help="CSV de saída")
+    create.add_argument("--output", required=True, help="CSV visível de saída")
+    create.add_argument(
+        "--master",
+        help="CSV mestre (padrão: <output>_master.csv)",
+    )
     create.add_argument("--report", help="CSV opcional com duplicatas")
+    create.add_argument(
+        "--suspects", help="CSV de suspeitos (filial/endereço ausente)"
+    )
     create.add_argument(
         "--full",
         action="store_true",
-        help="Exporta todas as colunas internas, não só o modelo de 6 colunas",
+        help="Faz o CSV visível usar o schema mestre (debug)",
     )
     create.add_argument(
         "--force",
@@ -747,12 +1316,37 @@ def build_parser() -> argparse.ArgumentParser:
         help="Prefixo dos arquivos (padrão: clinicas_<local>)",
     )
     filter_cmd.add_argument(
+        "--specialty",
+        "--especialidade",
+        help="Filtra por especialidade publicada",
+    )
+    filter_cmd.add_argument(
+        "--type",
+        "--tipo",
+        help="Filtra por tipo: clinica, consultorio, hospital, ubs, "
+        "laboratorio, nao_verificado (separe por vírgula)",
+    )
+    filter_cmd.add_argument(
+        "--states",
+        help="UFs separadas por vírgula; roda um estado por vez",
+    )
+    filter_cmd.add_argument(
+        "--progress",
+        help="JSON de progresso para --states "
+        "(padrão: output_dir/filter_progress.json)",
+    )
+    filter_cmd.add_argument(
+        "--restart",
+        action="store_true",
+        help="Zera o progresso de --states e refaz todos",
+    )
+    filter_cmd.add_argument(
         "--report", help="CSV opcional com a classificação de cada registro"
     )
     filter_cmd.add_argument(
         "--full",
         action="store_true",
-        help="Exporta todas as colunas internas, não só o modelo de 6 colunas",
+        help="Faz o CSV visível usar o schema mestre (debug)",
     )
     filter_cmd.add_argument(
         "--force",
@@ -771,7 +1365,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     merge.add_argument("--into", required=True, help="CSV existente")
     merge.add_argument(
-        "--output", help="CSV de saída (padrão: *_atualizado.csv)"
+        "--output", help="CSV visível de saída (padrão: *_atualizado.csv)"
+    )
+    merge.add_argument(
+        "--master",
+        help="CSV mestre existente (padrão: <into>_master.csv)",
+    )
+    merge.add_argument(
+        "--master-output",
+        help="CSV mestre de saída (padrão: <output>_master.csv)",
     )
     merge.add_argument(
         "--force",
@@ -797,8 +1399,32 @@ def build_parser() -> argparse.ArgumentParser:
     )
     merge.add_argument("--report", help="CSV opcional com duplicatas")
     merge.add_argument(
+        "--suspects", help="CSV de suspeitos (filial/endereço ausente)"
+    )
+    merge.add_argument(
         "--dry-run", action="store_true", help="Não grava arquivos"
     )
+
+    update = subparsers.add_parser(
+        "update",
+        help="Fill empty master fields from new records without overwriting.",
+    )
+    update.add_argument("--master", required=True, help="CSV mestre")
+    update.add_argument("--input", required=True, help="JSON/CSV com dados")
+    update.add_argument("--visible", help="CSV visível a atualizar")
+    update.add_argument("--master-output", help="CSV mestre de saída")
+    update.add_argument(
+        "--visible-output", help="CSV visível de saída (padrão: *_atualizado.csv)"
+    )
+    update.add_argument(
+        "--force",
+        action="store_true",
+        help="Permite sobrescrever a saída (cria backup .bak)",
+    )
+    update.add_argument(
+        "--dry-run", action="store_true", help="Não grava arquivos"
+    )
+    update.add_argument("--report", help="CSV de ambíguos/ignorados")
 
     validate = subparsers.add_parser(
         "validate", help="Check record quality and exit 3 when invalid."
@@ -835,6 +1461,8 @@ def main(argv=None) -> int:
             summary = create_csv(
                 args.input,
                 args.output,
+                master_path=args.master,
+                suspects_path=args.suspects,
                 force=args.force,
                 dry_run=args.dry_run,
                 report_path=args.report,
@@ -844,24 +1472,56 @@ def main(argv=None) -> int:
             summary = merge_csv(
                 args.input,
                 args.into,
+                master_path=args.master,
                 output_path=args.output,
+                master_output=args.master_output,
+                suspects_path=args.suspects,
                 force=args.force,
-                add_missing_columns=args.add_missing_columns,
-                add_compact_columns=args.add_compact_columns,
                 column_maps=parse_column_maps(args.column_maps),
                 dry_run=args.dry_run,
                 report_path=args.report,
             )
         elif args.command == "filter":
-            summary = filter_csv(
+            type_values = (
+                [item.strip() for item in args.type.split(",")]
+                if args.type
+                else None
+            )
+            if args.states:
+                summary = filter_states(
+                    args.input,
+                    args.states.split(","),
+                    output_dir=args.output_dir,
+                    progress_path=args.progress,
+                    force=args.force,
+                    dry_run=args.dry_run,
+                    specialty=args.specialty,
+                    type_filter=type_values,
+                    restart=args.restart,
+                )
+            else:
+                summary = filter_csv(
+                    args.input,
+                    build_location_spec(args),
+                    output_dir=args.output_dir,
+                    prefix=args.prefix,
+                    specialty=args.specialty,
+                    type_filter=type_values,
+                    force=args.force,
+                    dry_run=args.dry_run,
+                    report_path=args.report,
+                    full=args.full,
+                )
+        elif args.command == "update":
+            summary = update_master(
+                args.master,
                 args.input,
-                build_location_spec(args),
-                output_dir=args.output_dir,
-                prefix=args.prefix,
+                visible_path=args.visible,
+                master_output=args.master_output,
+                visible_output=args.visible_output,
                 force=args.force,
                 dry_run=args.dry_run,
                 report_path=args.report,
-                full=args.full,
             )
         elif args.command == "validate":
             summary = validate_input(

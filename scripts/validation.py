@@ -28,15 +28,22 @@ ISSUE_HEADERS = ["indice", "severidade", "campo", "nome_clinica", "mensagem"]
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
 WHATSAPP_STATUS_VALUES = {"sim", "nao", "nao_verificado"}
+TIPO_VALUES = {
+    "clinica",
+    "consultorio",
+    "hospital",
+    "ubs",
+    "laboratorio",
+    "nao_verificado",
+}
+STATUS_ATIVO_VALUES = {"sim", "nao", "nao_verificado"}
 COMPACT_FIELDS = [
     "nome_clinica",
     "telefone",
-    "whatsapp_confirmado",
     "email",
     "url_fonte",
     "instagram",
     "linkedin",
-    "endereco",
 ]
 
 BR_UF = {
@@ -108,6 +115,139 @@ def _phone_problem(value: str) -> str:
     return ""
 
 
+def _social_problem(field: str, value: str) -> str:
+    text = clean_value(value)
+    if not text:
+        return ""
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return f"{field} inválido"
+    host = (parts.hostname or "").lower().strip(".")
+    path = parts.path.rstrip("/")
+    if field == "instagram":
+        if host not in {"instagram.com", "www.instagram.com"}:
+            return "instagram deve usar instagram.com"
+        if not path or path in {"/explore", "/reels", "/p"}:
+            return "instagram sem perfil válido"
+        return ""
+    if field == "linkedin":
+        if host not in {"linkedin.com", "www.linkedin.com"}:
+            return "linkedin deve usar linkedin.com"
+        if not (path.startswith("/company/") or path.startswith("/in/")):
+            return "linkedin deve ser /company/ ou /in/"
+        if path in {"/company", "/in"}:
+            return "linkedin sem perfil válido"
+        return ""
+    return ""
+
+
+def _sanitize_social(field: str, value: str) -> str:
+    text = clean_value(value)
+    return "" if _social_problem(field, text) else text
+
+
+def _has_whatsapp_evidence(record: dict) -> bool:
+    values = [
+        clean_value(record.get("whatsapp", "")),
+        clean_value(record.get("site", "")),
+        clean_value(record.get("url_fonte", "")),
+    ]
+    joined = " ".join(values).lower()
+    return "wa.me" in joined or "api.whatsapp.com" in joined
+
+
+def sanitize_record(record: dict) -> tuple:
+    """Clear invalid social links and unproven WhatsApp confirmation.
+
+    Returns ``(clean_record, issues)``; the record is a copy.
+    """
+    clean = dict(record)
+    issues = []
+    for field in ("instagram", "linkedin"):
+        original = clean_value(clean.get(field, ""))
+        cleaned = _sanitize_social(field, original)
+        if original and not cleaned:
+            issues.append(
+                {
+                    "campo": field,
+                    "mensagem": _social_problem(field, original)
+                    + "; valor removido",
+                }
+            )
+        clean[field] = cleaned
+    if (
+        clean_value(clean.get("whatsapp_confirmado", "")).lower() == "sim"
+        and not _has_whatsapp_evidence(clean)
+    ):
+        clean["whatsapp_confirmado"] = "nao_verificado"
+        issues.append(
+            {
+                "campo": "whatsapp_confirmado",
+                "mensagem": "sem evidência wa.me; alterado para nao_verificado",
+            }
+        )
+    if not clean_value(clean.get("tipo", "")):
+        clean["tipo"] = "nao_verificado"
+    elif clean["tipo"].lower() not in TIPO_VALUES:
+        issues.append(
+            {
+                "campo": "tipo",
+                "mensagem": f"tipo inválido ({clean['tipo']}); "
+                "alterado para nao_verificado",
+            }
+        )
+        clean["tipo"] = "nao_verificado"
+    if not clean_value(clean.get("status_ativo", "")):
+        clean["status_ativo"] = "nao_verificado"
+    elif clean["status_ativo"].lower() not in STATUS_ATIVO_VALUES:
+        issues.append(
+            {
+                "campo": "status_ativo",
+                "mensagem": f"status_ativo inválido ({clean['status_ativo']}); "
+                "alterado para nao_verificado",
+            }
+        )
+        clean["status_ativo"] = "nao_verificado"
+    return clean, issues
+
+
+def sanitize_records(records) -> tuple:
+    clean_records = []
+    issues = []
+    for index, record in enumerate(records, 1):
+        clean, record_issues = sanitize_record(record)
+        clean_records.append(clean)
+        for issue in record_issues:
+            issues.append(
+                _issue(
+                    index,
+                    SEVERITY_WARNING,
+                    issue["campo"],
+                    clean_value(clean.get("nome_clinica", "")),
+                    issue["mensagem"],
+                )
+            )
+    return clean_records, issues
+
+
+def _is_search_result_url(value: str) -> bool:
+    text = clean_value(value)
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return False
+    host = (parts.hostname or "").lower()
+    path = parts.path.lower()
+    if "google." in host and path.startswith("/search"):
+        return True
+    if "bing.com" in host and path.startswith("/search"):
+        return True
+    if "duckduckgo.com" in host and path.startswith("/html"):
+        return True
+    return host == "search.yahoo.com"
+
+
 def validate_records(records, *, compact: bool = False) -> dict:
     """Check every record and return issues, counts and completeness.
 
@@ -146,6 +286,12 @@ def validate_records(records, *, compact: bool = False) -> dict:
             issues.append(
                 _issue(position, SEVERITY_WARNING, "url_fonte", name,
                        "url_fonte não é uma URL http(s) absoluta")
+            )
+        elif _is_search_result_url(source):
+            issues.append(
+                _issue(position, SEVERITY_ERROR, "url_fonte", name,
+                       "url_fonte é página de resultados de busca, "
+                       "não página de detalhe")
             )
 
         site = clean_value(record.get("site"))
@@ -197,6 +343,57 @@ def validate_records(records, *, compact: bool = False) -> dict:
             issues.append(
                 _issue(position, SEVERITY_WARNING, "whatsapp_confirmado", name,
                        "whatsapp_confirmado=sim sem telefone ou whatsapp")
+            )
+        elif status == "sim" and not _has_whatsapp_evidence(record):
+            issues.append(
+                _issue(position, SEVERITY_WARNING, "whatsapp_confirmado", name,
+                       "whatsapp_confirmado=sim sem evidência wa.me")
+            )
+
+        for social_field in ("instagram", "linkedin"):
+            social_value = clean_value(record.get(social_field))
+            social_problem = _social_problem(social_field, social_value)
+            if social_problem:
+                issues.append(
+                    _issue(
+                        position,
+                        SEVERITY_WARNING,
+                        social_field,
+                        name,
+                        social_problem + "; valor deve ficar vazio",
+                    )
+                )
+
+        tipo = clean_value(record.get("tipo")).lower()
+        if not tipo:
+            issues.append(
+                _issue(position, SEVERITY_WARNING, "tipo", name,
+                       "tipo vazio; use nao_verificado")
+            )
+        elif tipo not in TIPO_VALUES:
+            issues.append(
+                _issue(position, SEVERITY_WARNING, "tipo", name,
+                       "tipo deve ser clinica, consultorio, hospital, ubs, "
+                       "laboratorio ou nao_verificado")
+            )
+
+        status_ativo = clean_value(record.get("status_ativo")).lower()
+        if not status_ativo:
+            issues.append(
+                _issue(position, SEVERITY_WARNING, "status_ativo", name,
+                       "status_ativo vazio; use nao_verificado")
+            )
+        elif status_ativo not in STATUS_ATIVO_VALUES:
+            issues.append(
+                _issue(position, SEVERITY_WARNING, "status_ativo", name,
+                       "status_ativo deve ser sim, nao ou nao_verificado")
+            )
+
+        verified = clean_value(record.get("verificado_em"))
+        if verified and not re.match(r"^\d{4}-\d{2}-\d{2}$", verified):
+            issues.append(
+                _issue(position, SEVERITY_WARNING, "verificado_em", name,
+                       "verificado_em deve estar no formato YYYY-MM-DD")
             )
 
         city = clean_value(record.get("cidade"))

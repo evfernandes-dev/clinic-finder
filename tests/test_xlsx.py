@@ -11,6 +11,33 @@ import deduplicate as dd
 import export_xlsx as xl
 
 HAS_OPENPYXL = importlib.util.find_spec("openpyxl") is not None
+VISIBLE = dd.VISIBLE_COLUMNS
+
+
+def master_row(**overrides):
+    record = {
+        "nome_clinica": "",
+        "telefone": "",
+        "email": "",
+        "url_fonte": "",
+        "instagram": "",
+        "linkedin": "",
+        "observacao": "",
+        "endereco": "",
+        "bairro": "",
+        "cidade": "",
+        "estado": "",
+        "pais": "",
+        "especialidade": "",
+        "tipo": "nao_verificado",
+        "status_ativo": "nao_verificado",
+        "verificado_em": "",
+        "whatsapp_confirmado": "",
+        "whatsapp": "",
+        "site": "",
+    }
+    record.update(overrides)
+    return [record.get(dd.OUTPUT_FIELD_MAP[col], "") for col in dd.MASTER_COLUMNS]
 
 
 @unittest.skipUnless(HAS_OPENPYXL, "openpyxl não instalado")
@@ -19,12 +46,29 @@ class XlsxExportTests(unittest.TestCase):
         self._temp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._temp.name)
         self.csv_path = self.tmp / "clinicas.csv"
+        self.master_path = self.tmp / "clinicas_master.csv"
         dd.write_csv_file(
             self.csv_path,
-            ["clinica", "telefone", "whatsapp_confirmado"],
+            VISIBLE,
             [
-                ["Clínica Verde", "(81) 99999-8888", "sim"],
-                ["Clínica Sem", "(81) 3333-4444", "nao"],
+                ["Clínica Verde", "(81) 99999-8888", "", "fonte", "", "", ""],
+                ["Clínica Sem", "(81) 3333-4444", "", "fonte", "", "", ""],
+            ],
+        )
+        dd.write_csv_file(
+            self.master_path,
+            dd.MASTER_COLUMNS,
+            [
+                master_row(
+                    nome_clinica="Clínica Verde",
+                    telefone="(81) 99999-8888",
+                    whatsapp_confirmado="sim",
+                ),
+                master_row(
+                    nome_clinica="Clínica Sem",
+                    telefone="(81) 3333-4444",
+                    whatsapp_confirmado="nao",
+                ),
             ],
         )
 
@@ -35,31 +79,50 @@ class XlsxExportTests(unittest.TestCase):
         from openpyxl import load_workbook
 
         output = self.tmp / "clinicas.xlsx"
-        summary = xl.export_xlsx(self.csv_path, output)
+        summary = xl.export_xlsx(
+            self.csv_path, output, master_path=self.master_path
+        )
 
         self.assertEqual(summary["whatsapp_confirmed_rows"], 1)
         workbook = load_workbook(output)
         sheet = workbook.active
         self.assertEqual(sheet["A1"].value, "clinica")
+        self.assertEqual(sheet["A1"].fill.start_color.rgb[-6:], "000000")
         self.assertEqual(sheet["B2"].fill.start_color.rgb, "00C6EFCE")
-        self.assertEqual(sheet["C2"].fill.start_color.rgb, "00C6EFCE")
         self.assertNotEqual(sheet["B3"].fill.start_color.rgb, "00C6EFCE")
 
     def test_formula_like_values_are_text_in_xlsx(self):
         from openpyxl import load_workbook
 
         csv_path = self.tmp / "formulas.csv"
+        master_path = self.tmp / "formulas_master.csv"
         dd.write_csv_file(
             csv_path,
-            ["clinica", "telefone", "whatsapp_confirmado"],
+            VISIBLE,
             [
-                ["=1+1", "+55 (81) 99999-8888", "sim"],
-                ["-abc", "@SUM(1,1)", "sim"],
+                ["=1+1", "+55 (81) 99999-8888", "", "", "", "", ""],
+                ["-abc", "@SUM(1,1)", "", "", "", "", ""],
+            ],
+        )
+        dd.write_csv_file(
+            master_path,
+            dd.MASTER_COLUMNS,
+            [
+                master_row(
+                    nome_clinica="=1+1",
+                    telefone="+55 (81) 99999-8888",
+                    whatsapp_confirmado="sim",
+                ),
+                master_row(
+                    nome_clinica="-abc",
+                    telefone="@SUM(1,1)",
+                    whatsapp_confirmado="sim",
+                ),
             ],
         )
         output = self.tmp / "formulas.xlsx"
 
-        xl.export_xlsx(csv_path, output)
+        xl.export_xlsx(csv_path, output, master_path=master_path)
         sheet = load_workbook(output).active
 
         self.assertEqual(sheet["A2"].value, "=1+1")
@@ -76,24 +139,28 @@ class XlsxExportTests(unittest.TestCase):
         output.write_text("existente", encoding="utf-8")
 
         with self.assertRaises(dd.ClinicFinderError):
-            xl.export_xlsx(self.csv_path, output)
+            xl.export_xlsx(
+                self.csv_path, output, master_path=self.master_path
+            )
 
     def test_dry_run_writes_nothing(self):
         output = self.tmp / "clinicas.xlsx"
-        summary = xl.export_xlsx(self.csv_path, output, dry_run=True)
+        summary = xl.export_xlsx(
+            self.csv_path, output, master_path=self.master_path, dry_run=True
+        )
 
         self.assertTrue(summary["dry_run"])
         self.assertFalse(output.exists())
 
-    def test_without_status_column_has_warning(self):
-        csv_path = self.tmp / "sem_status.csv"
+    def test_without_master_has_warning(self):
+        csv_path = self.tmp / "sem_master.csv"
         dd.write_csv_file(
             csv_path,
-            ["clinica", "telefone"],
-            [["Clínica X", "(81) 3333-4444"]],
+            VISIBLE,
+            [["Clínica X", "(81) 3333-4444", "", "", "", "", ""]],
         )
 
-        summary = xl.export_xlsx(csv_path, self.tmp / "sem_status.xlsx")
+        summary = xl.export_xlsx(csv_path, self.tmp / "sem_master.xlsx")
 
         self.assertEqual(summary["whatsapp_confirmed_rows"], 0)
         self.assertTrue(summary["warnings"])

@@ -127,9 +127,7 @@ class CliTest(unittest.TestCase):
 
         self.assertEqual(code, 0)
         self.assertTrue(summary["ok"])
-        self.assertEqual(
-            summary["added_columns"], ["whatsapp_confirmado", "endereco"]
-        )
+        self.assertEqual(summary["added_columns"], [])
         self.assertEqual(
             dd.read_csv_file(output).headers,
             [
@@ -139,10 +137,11 @@ class CliTest(unittest.TestCase):
                 "fonte",
                 "instagram",
                 "linkedin",
-                "whatsapp_confirmado",
-                "endereco",
             ],
         )
+        master = dd.read_csv_file(summary["master_output"])
+        self.assertIn("whatsapp_confirmado", master.headers)
+        self.assertIn("endereco", master.headers)
 
     def test_filter_command(self):
         code, summary = run_cli(

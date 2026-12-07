@@ -4,6 +4,21 @@ Todas as mudanças relevantes deste projeto são registradas aqui. O formato seg
 o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa
 versionamento semântico.
 
+## [2.0.0] - 2026-12-07
+
+### Adicionado
+
+- Planilha visível de 7 colunas e CSV mestre separado com endereço, tipo,
+  status, data de verificação e WhatsApp.
+- `update` para preencher somente campos vazios, com `--dry-run`, backup e
+  proteção contra linhas ambíguas.
+- Filtro por especialidade e tipo; `filter --states` com progresso retomável.
+- Suspeitos de filial em arquivo próprio, sem descartar a linha antiga nem
+  duplicar a nova.
+- XLSX com cabeçalho preto e telefone verde lido do mestre.
+- Validação de Instagram/LinkedIn, rejeição de página de busca como fonte e
+  saneamento de WhatsApp sem evidência.
+
 ## [1.2.3] - 2026-12-07
 
 ### Corrigido

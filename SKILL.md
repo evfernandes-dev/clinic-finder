@@ -1,10 +1,10 @@
 ---
 name: clinic-finder
-description: Find clinics, medical offices and dental practices in a location the user names and export verified public business data to an Excel-ready CSV. Use when the user asks to find clinics in a city, neighborhood, state or country ("encontre clínicas em Recife", "buscar dentistas em Boa Viagem", "lista de consultórios em Lisboa"), create a clinic list CSV, or add new clinics to an existing clinic CSV, including geographic filtering, deduplication and validation.
+description: Find clinics, medical offices, hospitals, UBS and laboratories in a location the user names and export verified public business data to a visible CSV/XLSX plus a master CSV. Use when the user asks to find clinics by state, city, neighborhood, specialty or type ("encontre clínicas em Recife", "buscar dentistas em Boa Viagem", "lista de consultórios em Lisboa"), create a clinic list, add clinics to an existing sheet, or enrich an existing master, including geographic filtering, deduplication, social-link validation and WhatsApp source checks.
 license: MIT
 compatibility: Claude Code, OpenCode and other Agent Skills clients. Requires Python 3.9+ and at least one research tool (web search, web fetch, browser MCP or Playwright).
 metadata:
-  version: 1.2.3
+  version: 2.0.0
   author: evfernandes-dev
 ---
 
@@ -32,6 +32,14 @@ data, reviews, personal names, appointments or health information.
   the number as WhatsApp or links to `wa.me`/`api.whatsapp.com`. That is source
   confirmation, not an account-ownership check. Never log in to WhatsApp, send
   messages or call a third-party verification API to prove it.
+- `instagram` must use `instagram.com`; `linkedin` must use `/company/` or
+  `/in/`. Invalid profile URLs are cleared from the output and listed in the
+  report.
+- `url_fonte` is a detail page. Search result pages (Google, Bing, DuckDuckGo,
+  Yahoo) are rejected as sources.
+- `tipo` is one of `clinica`, `consultorio`, `hospital`, `ubs`, `laboratorio`,
+  `nao_verificado`. `status_ativo` is `sim`, `nao` or `nao_verificado`; without
+  official-site or CNES evidence, use `nao_verificado`.
 - Do not install packages, browsers or MCP servers without authorization.
 
 ## Workflow
@@ -41,8 +49,10 @@ data, reviews, personal names, appointments or health information.
 Extract:
 
 - Location: neighborhood, city, state/region, country.
-- Optional existing CSV path.
-- Optional specialty, quantity limit or extra fields.
+- Optional existing CSV and master paths.
+- Optional specialty and type (`clinica`, `consultorio`, `hospital`, `ubs`,
+  `laboratorio`, `nao_verificado`).
+- Optional quantity limit, multiple states or extra fields.
 - Output language of the conversation.
 
 If the location is missing or ambiguous ("aqui", "perto", "centro"), ask once
@@ -80,8 +90,14 @@ country-specific registries and red flags. In short:
 3. Confirm the establishment is in the requested location using its published
    address, city, state and country.
 4. Copy only fields visible on public pages. Leave the rest empty.
-5. Keep the exact page URL in `url_fonte` (exported as `fonte`), not a search
-   URL or home page.
+5. Keep the exact detail-page URL in `url_fonte` (exported as `fonte`), not a
+   search URL or home page.
+6. Directory results: follow the next page link, up to 5 pages per directory.
+   Stop earlier when a page adds no new clinic or when a limit was requested.
+   Record the page count and do not loop forever.
+7. Activity: check the clinic's official site or CNES. If neither confirms it,
+   set `status_ativo = nao_verificado`; never guess. When confirmed, save the
+   date in `verificado_em` as `YYYY-MM-DD`.
 
 Aim for breadth first, then verification. Ten verified clinics are worth more
 than fifty unverified names.
@@ -93,29 +109,37 @@ these fields, using `""` when the value is unknown:
 
 `nome_clinica, especialidade, endereco, bairro, cidade, estado, pais,`
 `telefone, whatsapp, whatsapp_confirmado, email, site, url_fonte, instagram,`
-`linkedin`
+`linkedin, tipo, status_ativo, verificado_em, observacao`
 
-The JSON uses the internal names above. The final CSV uses the compact model
-`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin,`
-`endereco`; `clinica` and `fonte` are the exported names of `nome_clinica` and
-`url_fonte`. Address is kept in the compact model so filiais and repeated merges
-stay distinguishable.
+The visible sheet is exactly:
+`clinica, telefone, email, fonte, instagram, linkedin, observacao`.
+
+The master CSV keeps all fields:
+`clinica, telefone, email, fonte, instagram, linkedin, observacao, endereco,`
+`bairro, cidade, estado, pais, especialidade, tipo, status_ativo,`
+`verificado_em, whatsapp_confirmado, whatsapp, site`.
+
+The master is the source for filtering, deduplication and the green XLSX. Never
+put address, type, status or WhatsApp inside the visible sheet.
 
 Rules:
 
 - One object per establishment.
 - Branches with different addresses are separate records.
-- `whatsapp` only when the page labels the number as WhatsApp.
+- `whatsapp` may be the number or a `wa.me` link; never send a message.
 - `whatsapp_confirmado` values:
-  - `sim`: the page says "WhatsApp" or links to `wa.me`/`api.whatsapp.com`
-    for that number.
-  - `nao`: the page presents the number as a phone only or explicitly says it
-    is not WhatsApp.
+  - `sim`: the page links to `wa.me`/`api.whatsapp.com` for that number.
+  - `nao`: the page presents the number as phone only or says it is not
+    WhatsApp.
   - `nao_verificado`: there is a phone number but no WhatsApp evidence.
   - Empty: there is no phone number.
 - `site` is the clinic's own site, not the directory page.
-- `url_fonte` is the page you read for that record.
-- `instagram` and `linkedin` are the public profile URLs, not search pages.
+- `url_fonte` is the detail page you read, never a search result page.
+- `instagram` is `instagram.com/<perfil>`; `linkedin` is
+  `linkedin.com/company/<slug>` or `linkedin.com/in/<slug>`.
+- `tipo` and `status_ativo` use only the allowed values above; without
+  evidence, both are `nao_verificado`.
+- `verificado_em` is filled only when activity was checked.
 - Do not add patient data or free-form notes.
 
 If the user asked for a specialty, include a clinic only when the specialty is
@@ -135,26 +159,33 @@ python "<skill_dir>/scripts/process_csv.py" filter \
 `--location` accepts comma-separated levels, right to left: city; city, state;
 city, state, country; neighborhood, city, state, country. Explicit flags
 `--city`, `--state`, `--country` and `--neighborhood` override the parser and
-are safer for unusual formats.
+are safer for unusual formats. Add `--specialty` and/or `--type` to filter
+specialty and establishment type. Records that fail those two filters go to
+`clinicas_<local>_fora_do_filtro.csv`; they are never silently dropped.
 
 The command writes only the non-empty sets:
 
-- `clinicas_<local>_confirmados.csv` - records confirmed in the requested area.
-- `clinicas_<local>_fora_da_regiao.csv` - same city/country but another
-  neighborhood or city.
-- `clinicas_<local>_nao_verificados.csv` - the location cannot be confirmed
-  from public fields.
+- `clinicas_<local>_confirmados.csv` and its `_master.csv`.
+- `clinicas_<local>_fora_da_regiao.csv` and its `_master.csv`.
+- `clinicas_<local>_nao_verificados.csv` and its `_master.csv`.
+- `clinicas_<local>_fora_do_filtro.csv` and its `_master.csv`, when type or
+  specialty filters are used.
 
-The filtered CSVs use the compact model
-(`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin,`
-`endereco`). Add `--full` to keep all internal columns for debugging or location
-review.
+The visible CSV has the 7 visible columns. The `_master.csv` has every field.
+For multiple states, use one state at a time and keep progress:
 
-Use `--prefix` to control the base name, `--dry-run` to preview and `--force`
-only when the user authorized overwriting. With `--force`, existing filtered
-CSV files get a `.bak` copy before being rewritten. The script never guesses a
-location from the clinic name. Unknown location never goes into the confirmed
-file. An empty input is an error: no CSV is created.
+```bash
+python "<skill_dir>/scripts/process_csv.py" filter \
+  --input clinic-finder-tmp/records.json \
+  --states SP,BA,RS --progress progresso.json --output-dir por_estado
+```
+
+Resume by running the same command; `--restart` restarts all states. Use `--prefix` to
+control the base name, `--dry-run` to preview and `--force` only when the user
+authorized overwriting. With `--force`, existing filtered CSV files get a `.bak`
+copy before being rewritten. The script never guesses a location from the
+clinic name. Unknown location never goes into the confirmed file. An empty input
+is an error: no CSV is created.
 
 ### 6. Validate before exporting
 
@@ -171,46 +202,57 @@ instead of hiding them. An empty input is invalid.
 
 ### 7. Export
 
-**New CSV.** Either keep the confirmed file or give it the name the user asked
-for:
+**New visible sheet + master.** Use the confirmed file and write both outputs:
 
 ```bash
 python "<skill_dir>/scripts/process_csv.py" create \
   --input clinicas_boa_viagem_confirmados.csv \
-  --output "clinicas_recife.csv"
+  --output "clinicas_recife.csv" \
+  --master "clinicas_recife_master.csv"
 ```
 
-The `create` command writes the compact model
-`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin,`
-`endereco`. Add `--full` only when the user explicitly wants the internal
-columns (specialty, city, state, country, site, WhatsApp). The `merge` command
-preserves whatever columns the existing CSV already has.
+The visible output is always
+`clinica, telefone, email, fonte, instagram, linkedin, observacao`. The master
+keeps address, type, status, date, WhatsApp number/status and site. `create`
+also reads an existing `_master.csv` automatically when the input is a CSV, so
+`filter -> create` keeps addresses and branches.
 
-**Existing CSV.** Inspect first, then merge only new records:
+**Existing visible sheet.** Inspect first, then merge only new records:
 
 ```bash
 python "<skill_dir>/scripts/process_csv.py" inspect --input "clinicas.csv"
 python "<skill_dir>/scripts/process_csv.py" merge \
-  --input clinicas_boa_viagem_confirmados.csv \
-  --into "clinicas.csv"
+  --input clinic-finder-tmp/records.json \
+  --into "clinicas.csv" \
+  --master "clinicas_master.csv" \
+  --output "clinicas_atualizado.csv" \
+  --master-output "clinicas_atualizado_master.csv"
 ```
 
-The merge writes `<arquivo>_atualizado.csv`, preserves the existing delimiter,
-header, column order and old rows, and leaves the original untouched. If
-mapping fails, show the headers to the user and ask how to map them, then use
+The merge preserves the existing visible delimiter, header and column order,
+and never adds visible columns. If mapping fails, show the headers and use
 `--map campo="Coluna Existente"` (repeatable). Use `--force` only after explicit
-authorization; the script creates a `.bak` backup first.
+authorization; the script creates `.bak` copies first. Use `--suspects
+suspeitos.csv` to record branch doubts without adding a duplicate.
 
-If the existing CSV is the compact model and lacks `whatsapp_confirmado` or
-`endereco`, use `--add-compact-columns`. That adds only the compact columns
-(`clinica`, `telefone`, `whatsapp_confirmado`, `email`, `fonte`, `instagram`,
-`linkedin`, `endereco`) and appends them at the end, preserving the old column
-order. `--add-missing-columns` is different: it adds every internal column and
-is only for the full schema or diagnostics.
+**Update empty fields.** To enrich an existing master without overwriting:
+
+```bash
+python "<skill_dir>/scripts/process_csv.py" update \
+  --master "clinicas_master.csv" --input clinic-finder-tmp/records.json \
+  --visible "clinicas.csv" \
+  --master-output "clinicas_master_atualizado.csv" \
+  --visible-output "clinicas_atualizado.csv" --dry-run
+```
+
+Run once with `--dry-run`, review `updated`, `ambiguous` and `ignored`, then
+run without `--dry-run`. If more than one row matches, nothing is changed; the
+item is listed in the report. `--force` backs up existing outputs.
 
 For any `--report`: an existing report requires `--force` and gets a `.bak`
 copy. The report path cannot be the input, the existing CSV or the output CSV.
-This applies to `create`, `merge`, `filter`, `validate` and `deduplicate.py`.
+This applies to `create`, `merge`, `filter`, `update`, `validate` and
+`deduplicate.py`.
 
 CSV output neutralizes formula-like cells (`=`, `+`, `-`, `@`) with a leading
 apostrophe, except valid phone values in phone columns: `+55 (81) 99999-8888`
@@ -218,22 +260,9 @@ stays unchanged, while `+SUM(A1)` is still guarded. XLSX output writes the
 values as text cells, so phones stay intact. A raw CSV reader sees the guard
 apostrophe only on formula-like non-phone values; Excel hides it.
 
-**Simple path for an existing compact CSV.** If the user already has the
-compact sheet and only wants new rows plus the WhatsApp status/address:
-
-```bash
-python "<skill_dir>/scripts/process_csv.py" merge \
-  --input clinic-finder-tmp/records.json \
-  --into "Clinicas PE.csv" \
-  --add-compact-columns
-python "<skill_dir>/scripts/export_xlsx.py" \
-  --input "Clinicas PE_atualizado.csv" \
-  --output "Clinicas PE.xlsx"
-```
-
-This keeps the existing sheet simple and adds only `whatsapp_confirmado` and
-`endereco` at the end of the header. Do not use `--add-missing-columns` unless
-the user wants the full internal schema.
+**Legacy compact CSV without a master.** `merge` derives a master from the
+visible file and writes `<output>_master.csv`. Address, type and status can be
+empty until `update` fills them. Never add those columns to the visible sheet.
 
 Standalone deduplication of an existing file:
 
@@ -250,13 +279,15 @@ confirmed WhatsApp, export an XLSX after the CSV:
 ```bash
 python "<skill_dir>/scripts/export_xlsx.py" \
   --input "clinicas_recife.csv" \
+  --master "clinicas_recife_master.csv" \
   --output "clinicas_recife.xlsx"
 ```
 
-The exporter fills the phone and status cells green when
-`whatsapp_confirmado` is `sim`. It requires `openpyxl`, which is optional; ask
-the user before installing it. Without `openpyxl`, keep the CSV and use Excel
-conditional formatting on `whatsapp_confirmado = "sim"`.
+The exporter writes only the 7 visible columns, with a black header. It fills
+the phone cell green when the master says `whatsapp_confirmado = sim`. It
+requires `openpyxl`, which is optional; ask the user before installing it.
+Without `openpyxl`, keep the CSV and use Excel conditional formatting on the
+master. The XLSX does not prove the WhatsApp account exists.
 
 ### 8. Report
 
@@ -304,12 +335,15 @@ Do not deliver a CSV until all checks pass:
 - Every confirmed row's city/neighborhood is visible on its source page.
 - No phone, WhatsApp, email or specialty was inferred.
 - Every `whatsapp_confirmado` is `sim`, `nao`, `nao_verificado` or empty.
-  `sim` only appears when the source explicitly supports WhatsApp.
-- The CSV opens with the compact columns
-  (`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin,`
-  `endereco`) and UTF-8 BOM.
-- If green highlighting was requested, the `.xlsx` exists and confirmed rows
-  are green.
+  `sim` only appears with a `wa.me`/`api.whatsapp.com` evidence link.
+- `tipo` and `status_ativo` use allowed values; without official-site/CNES
+  evidence, `status_ativo = nao_verificado`.
+- `instagram`/`linkedin` passed URL validation or are empty.
+- `fonte` is a detail page, not a search result page.
+- The visible CSV has exactly the 7 visible columns and UTF-8 BOM; the master
+  has the full schema.
+- If green highlighting was requested, the `.xlsx` exists, has a black header
+  and confirmed phone cells are green.
 - Counts in the summary match the files; no record was silently dropped.
 - An existing CSV is untouched and the output is a new file.
 

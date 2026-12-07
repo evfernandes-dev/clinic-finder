@@ -75,6 +75,7 @@ class CreateCsvTests(ClinicFinderTestCase):
                     nome_clinica="Clínica Modelo",
                     telefone="(81) 3333-4444",
                     whatsapp_confirmado="sim",
+                    whatsapp="https://wa.me/558133334444",
                     email="contato@modelo.example",
                     url_fonte="https://fonte.example/modelo",
                     instagram="https://instagram.com/modelo",
@@ -85,11 +86,12 @@ class CreateCsvTests(ClinicFinderTestCase):
 
         summary = pc.create_csv(input_path, output_path)
 
-        self.assertEqual(summary["columns"], dd.DEFAULT_COLUMNS)
+        self.assertEqual(summary["columns"], dd.VISIBLE_COLUMNS)
         parsed, rows = self.read_rows(output_path)
-        self.assertEqual(parsed.headers, dd.DEFAULT_COLUMNS)
+        self.assertEqual(parsed.headers, dd.VISIBLE_COLUMNS)
         self.assertEqual(rows[0]["clinica"], "Clínica Modelo")
-        self.assertEqual(rows[0]["whatsapp_confirmado"], "sim")
+        _, master_rows = self.read_rows(summary["master"])
+        self.assertEqual(master_rows[0]["whatsapp_confirmado"], "sim")
         self.assertEqual(rows[0]["fonte"], "https://fonte.example/modelo")
         self.assertEqual(rows[0]["instagram"], "https://instagram.com/modelo")
         self.assertEqual(
@@ -110,20 +112,22 @@ class CreateCsvTests(ClinicFinderTestCase):
                     "instagram": "https://instagram.com/aliases",
                     "linkedin": "https://linkedin.com/company/aliases",
                     "whatsapp_confirmado": "sim",
+                    "whatsapp": "https://wa.me/558133334444",
                 }
             ],
         )
 
-        pc.create_csv(input_path, output_path)
+        summary = pc.create_csv(input_path, output_path)
 
         parsed, rows = self.read_rows(output_path)
-        self.assertEqual(parsed.headers, dd.DEFAULT_COLUMNS)
+        self.assertEqual(parsed.headers, dd.VISIBLE_COLUMNS)
         self.assertEqual(rows[0]["clinica"], "Clínica Aliases")
         self.assertEqual(rows[0]["fonte"], "https://fonte.example/aliases")
         self.assertEqual(
             rows[0]["instagram"], "https://instagram.com/aliases"
         )
-        self.assertEqual(rows[0]["whatsapp_confirmado"], "sim")
+        _, master_rows = self.read_rows(summary["master"])
+        self.assertEqual(master_rows[0]["whatsapp_confirmado"], "sim")
 
     def test_special_characters_roundtrip(self):
         input_path = self.tmp / "records.json"
@@ -138,9 +142,9 @@ class CreateCsvTests(ClinicFinderTestCase):
         pc.create_csv(input_path, output_path, full=True)
         parsed = dd.read_csv_file(output_path)
 
-        self.assertEqual(parsed.headers, dd.STANDARD_COLUMNS)
+        self.assertEqual(parsed.headers, dd.MASTER_COLUMNS)
         self.assertEqual(parsed.rows[0][0], name)
-        self.assertEqual(parsed.rows[0][2], address)
+        self.assertEqual(parsed.rows[0][7], address)
 
     def test_create_deduplicates_exact_duplicates(self):
         input_path = self.tmp / "records.json"
@@ -203,7 +207,7 @@ class CreateCsvTests(ClinicFinderTestCase):
         pc.create_csv(input_path, output_path, full=True)
         _, rows = self.read_rows(output_path)
 
-        self.assertEqual(rows[0]["nome_clinica"], "Clínica Alfa")
+        self.assertEqual(rows[0]["clinica"], "Clínica Alfa")
         self.assertEqual(rows[0]["cidade"], "Recife")
         self.assertEqual(rows[0]["telefone"], "(81) 3333-4444")
 
@@ -303,15 +307,14 @@ class MergeCsvTests(ClinicFinderTestCase):
                 [
                     "Clínica Antiga",
                     "(81) 3333-4444",
-                    "nao_verificado",
                     "antiga@exemplo.example",
                     "https://fonte.example/antiga",
                     "",
                     "",
-                    "Rua Antiga, 1",
+                    "",
                 ]
             ],
-            headers=dd.DEFAULT_COLUMNS,
+            headers=dd.VISIBLE_COLUMNS,
         )
         input_path = self.tmp / "novos.json"
         write_json(
@@ -325,6 +328,7 @@ class MergeCsvTests(ClinicFinderTestCase):
                     instagram="https://instagram.com/nova",
                     linkedin="https://linkedin.com/company/nova",
                     whatsapp_confirmado="sim",
+                    whatsapp="https://wa.me/558144445555",
                     endereco="Rua Nova, 10",
                 )
             ],
@@ -333,18 +337,19 @@ class MergeCsvTests(ClinicFinderTestCase):
         summary = pc.merge_csv(input_path, existing)
 
         parsed, rows = self.read_rows(Path(summary["output"]))
-        self.assertEqual(parsed.headers, dd.DEFAULT_COLUMNS)
+        self.assertEqual(parsed.headers, dd.VISIBLE_COLUMNS)
         self.assertEqual(parsed.rows[0][0], "Clínica Antiga")
         self.assertEqual(rows[1]["clinica"], "Clínica Nova")
-        self.assertEqual(rows[1]["whatsapp_confirmado"], "sim")
         self.assertEqual(rows[1]["fonte"], "https://fonte.example/nova")
-        self.assertEqual(rows[1]["endereco"], "Rua Nova, 10")
         self.assertEqual(
             rows[1]["instagram"], "https://instagram.com/nova"
         )
         self.assertEqual(
             rows[1]["linkedin"], "https://linkedin.com/company/nova"
         )
+        _, master_rows = self.read_rows(summary["master_output"])
+        self.assertEqual(master_rows[1]["whatsapp_confirmado"], "sim")
+        self.assertEqual(master_rows[1]["endereco"], "Rua Nova, 10")
 
     def test_merge_adds_only_compact_columns(self):
         existing = self.write_existing(
@@ -379,6 +384,7 @@ class MergeCsvTests(ClinicFinderTestCase):
                     instagram="https://instagram.com/nova",
                     linkedin="https://linkedin.com/company/nova",
                     whatsapp_confirmado="sim",
+                    whatsapp="https://wa.me/558144445555",
                     endereco="Rua A, 1",
                     cidade="Recife",
                     estado="PE",
@@ -401,16 +407,14 @@ class MergeCsvTests(ClinicFinderTestCase):
                 "fonte",
                 "instagram",
                 "linkedin",
-                "whatsapp_confirmado",
-                "endereco",
             ],
         )
-        self.assertEqual(
-            summary["added_columns"], ["whatsapp_confirmado", "endereco"]
-        )
+        self.assertEqual(summary["added_columns"], [])
         self.assertNotIn("especialidade", parsed.headers)
-        self.assertEqual(rows[1]["whatsapp_confirmado"], "sim")
-        self.assertEqual(rows[1]["endereco"], "Rua A, 1")
+        self.assertNotIn("whatsapp_confirmado", parsed.headers)
+        _, master_rows = self.read_rows(summary["master_output"])
+        self.assertEqual(master_rows[1]["whatsapp_confirmado"], "sim")
+        self.assertEqual(master_rows[1]["endereco"], "Rua A, 1")
 
     def test_merge_twice_is_idempotent(self):
         existing = self.write_existing(
@@ -571,13 +575,24 @@ class MergeCsvTests(ClinicFinderTestCase):
         input_path = self.tmp / "novos.json"
         write_json(input_path, [make_record(nome_clinica="Clínica Nova")])
 
-        with self.assertRaises(dd.ClinicFinderError):
-            pc.merge_csv(
-                input_path,
-                existing,
-                add_missing_columns=True,
-                add_compact_columns=True,
-            )
+        summary = pc.merge_csv(
+            input_path,
+            existing,
+            add_missing_columns=True,
+            add_compact_columns=True,
+        )
+        self.assertEqual(summary["added_columns"], [])
+        self.assertEqual(
+            summary["output_columns"],
+            [
+                "clinica",
+                "telefone",
+                "email",
+                "fonte",
+                "instagram",
+                "linkedin",
+            ],
+        )
 
     def test_merge_maps_custom_headers_and_preserves_semicolon(self):
         headers = [
@@ -737,11 +752,12 @@ class MergeCsvTests(ClinicFinderTestCase):
             input_path, existing, add_missing_columns=True
         )
 
-        self.assertIn("telefone", summary["added_columns"])
+        self.assertEqual(summary["added_columns"], [])
         parsed, rows = self.read_rows(Path(summary["output"]))
-        self.assertIn("telefone", parsed.headers)
-        self.assertEqual(rows[0]["telefone"], "")
-        self.assertEqual(rows[1]["telefone"], "(81) 3333-4444")
+        self.assertNotIn("telefone", parsed.headers)
+        self.assertEqual(rows[1]["nome_clinica"], "Clínica Nova")
+        _, master_rows = self.read_rows(summary["master_output"])
+        self.assertEqual(master_rows[1]["telefone"], "(81) 3333-4444")
 
     def test_merge_refuses_overwrite_without_force_and_backs_up_with_force(self):
         existing = self.write_existing(
@@ -885,28 +901,29 @@ class DeduplicateTests(ClinicFinderTestCase):
 
     def test_deduplicate_preserves_extra_columns(self):
         path = self.tmp / "clinicas.csv"
-        headers = dd.STANDARD_COLUMNS + ["observacao"]
+        headers = [
+            "clinica",
+            "telefone",
+            "endereco",
+            "cidade",
+            "estado",
+            "pais",
+            "fonte",
+            "observacao",
+        ]
         first = [
             "Clínica X",
-            "",
+            "(81) 3333-4444",
             "Rua A, 1",
-            "",
             "Recife",
             "PE",
             "Brasil",
-            "(81) 3333-4444",
-            "",
-            "",
-            "",
             "https://fonte.example/1",
-            "",
-            "",
-            "",
             "manter",
         ]
         second = list(first)
-        second[11] = "https://fonte.example/2"
-        second[15] = "duplicada"
+        second[6] = "https://fonte.example/2"
+        second[7] = "duplicada"
         dd.write_csv_file(path, headers, [first, second])
 
         summary = dd.deduplicate_csv_file(path)
@@ -958,7 +975,10 @@ class CsvEdgeCaseTests(ClinicFinderTestCase):
         self.assertEqual(info["detected_mapping"]["nome_clinica"], "Nome")
         self.assertEqual(info["detected_mapping"]["cidade"], "Cidade")
         self.assertIn("telefone", info["missing_standard_columns"])
-        self.assertIn("Observação", info["unmapped_headers"])
+        self.assertEqual(
+            info["detected_mapping"]["observacao"], "Observação"
+        )
+        self.assertEqual(info["unmapped_headers"], [])
 
     def test_extra_cells_raise_a_clear_error(self):
         path = self.tmp / "ragged.csv"

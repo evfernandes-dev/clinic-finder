@@ -305,18 +305,24 @@ class FilterFilesTests(unittest.TestCase):
             path, self.spec(), output_dir=self.tmp, prefix="branches"
         )
         confirmed = Path(summary["outputs"]["confirmados"])
+        confirmed_master = Path(summary["masters"]["confirmados"])
         parsed = dd.read_csv_file(confirmed)
-        self.assertIn("endereco", parsed.headers)
+        parsed_master = dd.read_csv_file(confirmed_master)
+        self.assertNotIn("endereco", parsed.headers)
+        self.assertIn("endereco", parsed_master.headers)
         self.assertEqual(len(parsed.rows), 2)
+        self.assertEqual(len(parsed_master.rows), 2)
 
         final = self.tmp / "branches_final.csv"
         result = pc.create_csv(confirmed, final)
         final_parsed = dd.read_csv_file(final)
+        final_master = dd.read_csv_file(result["master"])
 
         self.assertEqual(result["records_written"], 2)
         self.assertEqual(result["exact_duplicates_removed"], 0)
         self.assertEqual(result["suspected_duplicates_kept"], 1)
         self.assertEqual(len(final_parsed.rows), 2)
+        self.assertEqual(len(final_master.rows), 2)
 
     def test_filter_skips_empty_bucket_files(self):
         records = [self.records[0]]

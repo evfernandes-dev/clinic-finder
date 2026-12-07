@@ -71,3 +71,24 @@ python scripts/process_csv.py update --master planilha_master.csv --input novas.
 ```
 
 Tire o `--dry-run` quando quiser gravar. O `update` não sobrescreve dados existentes.
+
+### Vários estados
+
+```bash
+python scripts/process_csv.py filter --input todas.json --states SP,BA,RS --progress progresso.json --output-dir por_estado
+```
+
+Rode de novo para retomar. Se o JSON mudar, os estados são reprocessados com `.bak`.
+
+## Colunas
+
+Planilha visível, exatamente:
+
+`clinica, telefone, email, fonte, instagram, linkedin, observacao`
+
+O CSV mestre guarda os campos internos, como endereço, bairro, cidade, estado,
+país, especialidade, tipo, status, WhatsApp e site. Ele é a fonte da
+deduplicação, do filtro e do verde no XLSX.
+
+O CSV visível não ganha essas colunas. O XLSX usa o mestre para pintar o
+telefone de verde quando o WhatsApp foi confirmado na fonte.

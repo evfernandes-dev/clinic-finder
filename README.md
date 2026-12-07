@@ -50,3 +50,24 @@ O agente pesquisa, grava o JSON e chama os scripts. Para ver os comandos:
 ```bash
 python scripts/process_csv.py --help
 ```
+
+### Planilha nova
+
+```bash
+python scripts/process_csv.py create --input clinicas.json --output planilha.csv --master planilha_master.csv
+python scripts/export_xlsx.py --input planilha.csv --master planilha_master.csv --output planilha.xlsx
+```
+
+### Adicionar a uma planilha existente
+
+```bash
+python scripts/process_csv.py merge --input novas.json --into planilha.csv --master planilha_master.csv --output planilha_atualizada.csv --master-output planilha_atualizada_master.csv
+```
+
+### Preencher campos vazios
+
+```bash
+python scripts/process_csv.py update --master planilha_master.csv --input novas.json --visible planilha.csv --master-output planilha_master_atualizado.csv --visible-output planilha_atualizada.csv --dry-run
+```
+
+Tire o `--dry-run` quando quiser gravar. O `update` não sobrescreve dados existentes.

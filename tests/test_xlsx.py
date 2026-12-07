@@ -45,6 +45,32 @@ class XlsxExportTests(unittest.TestCase):
         self.assertEqual(sheet["C2"].fill.start_color.rgb, "00C6EFCE")
         self.assertNotEqual(sheet["B3"].fill.start_color.rgb, "00C6EFCE")
 
+    def test_formula_like_values_are_text_in_xlsx(self):
+        from openpyxl import load_workbook
+
+        csv_path = self.tmp / "formulas.csv"
+        dd.write_csv_file(
+            csv_path,
+            ["clinica", "telefone", "whatsapp_confirmado"],
+            [
+                ["=1+1", "+55 (81) 99999-8888", "sim"],
+                ["-abc", "@SUM(1,1)", "sim"],
+            ],
+        )
+        output = self.tmp / "formulas.xlsx"
+
+        xl.export_xlsx(csv_path, output)
+        sheet = load_workbook(output).active
+
+        self.assertEqual(sheet["A2"].value, "=1+1")
+        self.assertEqual(sheet["A2"].data_type, "s")
+        self.assertEqual(sheet["B2"].value, "+55 (81) 99999-8888")
+        self.assertEqual(sheet["B2"].data_type, "s")
+        self.assertEqual(sheet["A3"].value, "-abc")
+        self.assertEqual(sheet["A3"].data_type, "s")
+        self.assertEqual(sheet["B3"].value, "@SUM(1,1)")
+        self.assertEqual(sheet["B3"].data_type, "s")
+
     def test_refuses_overwrite_without_force(self):
         output = self.tmp / "clinicas.xlsx"
         output.write_text("existente", encoding="utf-8")

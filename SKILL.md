@@ -4,7 +4,7 @@ description: Find clinics, medical offices and dental practices in a location th
 license: MIT
 compatibility: Claude Code, OpenCode and other Agent Skills clients. Requires Python 3.9+ and at least one research tool (web search, web fetch, browser MCP or Playwright).
 metadata:
-  version: 1.2.0
+  version: 1.2.3
   author: evfernandes-dev
 ---
 
@@ -96,8 +96,10 @@ these fields, using `""` when the value is unknown:
 `linkedin`
 
 The JSON uses the internal names above. The final CSV uses the compact model
-`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin`;
-`clinica` and `fonte` are the exported names of `nome_clinica` and `url_fonte`.
+`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin,`
+`endereco`; `clinica` and `fonte` are the exported names of `nome_clinica` and
+`url_fonte`. Address is kept in the compact model so filiais and repeated merges
+stay distinguishable.
 
 Rules:
 
@@ -144,12 +146,15 @@ The command writes only the non-empty sets:
   from public fields.
 
 The filtered CSVs use the compact model
-(`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin`).
-Add `--full` to keep all internal columns for debugging or location review.
+(`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin,`
+`endereco`). Add `--full` to keep all internal columns for debugging or location
+review.
 
 Use `--prefix` to control the base name, `--dry-run` to preview and `--force`
-only when the user authorized overwriting. The script never guesses a location
-from the clinic name. Unknown location never goes into the confirmed file.
+only when the user authorized overwriting. With `--force`, existing filtered
+CSV files get a `.bak` copy before being rewritten. The script never guesses a
+location from the clinic name. Unknown location never goes into the confirmed
+file. An empty input is an error: no CSV is created.
 
 ### 6. Validate before exporting
 
@@ -160,8 +165,9 @@ python "<skill_dir>/scripts/process_csv.py" validate \
 ```
 
 Exit code `0` means no errors; `3` means errors (or warnings with `--strict`).
-Fix what the sources allow. Never invent a value to silence a warning. Report
-the remaining warnings by category instead of hiding them.
+A record without `url_fonte` is an error. Fix what the sources allow. Never
+invent a value to silence a warning. Report the remaining warnings by category
+instead of hiding them. An empty input is invalid.
 
 ### 7. Export
 
@@ -175,9 +181,9 @@ python "<skill_dir>/scripts/process_csv.py" create \
 ```
 
 The `create` command writes the compact model
-`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin`.
-Add `--full` only when the user explicitly wants the internal columns
-(specialty, address, city, state, country, site, WhatsApp). The `merge` command
+`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin,`
+`endereco`. Add `--full` only when the user explicitly wants the internal
+columns (specialty, city, state, country, site, WhatsApp). The `merge` command
 preserves whatever columns the existing CSV already has.
 
 **Existing CSV.** Inspect first, then merge only new records:
@@ -194,6 +200,40 @@ header, column order and old rows, and leaves the original untouched. If
 mapping fails, show the headers to the user and ask how to map them, then use
 `--map campo="Coluna Existente"` (repeatable). Use `--force` only after explicit
 authorization; the script creates a `.bak` backup first.
+
+If the existing CSV is the compact model and lacks `whatsapp_confirmado` or
+`endereco`, use `--add-compact-columns`. That adds only the compact columns
+(`clinica`, `telefone`, `whatsapp_confirmado`, `email`, `fonte`, `instagram`,
+`linkedin`, `endereco`) and appends them at the end, preserving the old column
+order. `--add-missing-columns` is different: it adds every internal column and
+is only for the full schema or diagnostics.
+
+For any `--report`: an existing report requires `--force` and gets a `.bak`
+copy. The report path cannot be the input, the existing CSV or the output CSV.
+This applies to `create`, `merge`, `filter`, `validate` and `deduplicate.py`.
+
+CSV output neutralizes formula-like cells (`=`, `+`, `-`, `@`) with a leading
+apostrophe, except valid phone values in phone columns: `+55 (81) 99999-8888`
+stays unchanged, while `+SUM(A1)` is still guarded. XLSX output writes the
+values as text cells, so phones stay intact. A raw CSV reader sees the guard
+apostrophe only on formula-like non-phone values; Excel hides it.
+
+**Simple path for an existing compact CSV.** If the user already has the
+compact sheet and only wants new rows plus the WhatsApp status/address:
+
+```bash
+python "<skill_dir>/scripts/process_csv.py" merge \
+  --input clinic-finder-tmp/records.json \
+  --into "Clinicas PE.csv" \
+  --add-compact-columns
+python "<skill_dir>/scripts/export_xlsx.py" \
+  --input "Clinicas PE_atualizado.csv" \
+  --output "Clinicas PE.xlsx"
+```
+
+This keeps the existing sheet simple and adds only `whatsapp_confirmado` and
+`endereco` at the end of the header. Do not use `--add-missing-columns` unless
+the user wants the full internal schema.
 
 Standalone deduplication of an existing file:
 
@@ -266,8 +306,8 @@ Do not deliver a CSV until all checks pass:
 - Every `whatsapp_confirmado` is `sim`, `nao`, `nao_verificado` or empty.
   `sim` only appears when the source explicitly supports WhatsApp.
 - The CSV opens with the compact columns
-  (`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin`)
-  and UTF-8 BOM.
+  (`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin,`
+  `endereco`) and UTF-8 BOM.
 - If green highlighting was requested, the `.xlsx` exists and confirmed rows
   are green.
 - Counts in the summary match the files; no record was silently dropped.

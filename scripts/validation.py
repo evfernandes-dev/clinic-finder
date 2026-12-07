@@ -36,6 +36,7 @@ COMPACT_FIELDS = [
     "url_fonte",
     "instagram",
     "linkedin",
+    "endereco",
 ]
 
 BR_UF = {
@@ -116,6 +117,16 @@ def validate_records(records, *, compact: bool = False) -> dict:
     """
     issues = []
     records = list(records)
+    if not records:
+        issues.append(
+            _issue(
+                0,
+                SEVERITY_ERROR,
+                "registros",
+                "",
+                "nenhum registro para validar",
+            )
+        )
 
     for position, record in enumerate(records, 1):
         name = clean_value(record.get("nome_clinica"))
@@ -128,7 +139,7 @@ def validate_records(records, *, compact: bool = False) -> dict:
         source = clean_value(record.get("url_fonte"))
         if not source:
             issues.append(
-                _issue(position, SEVERITY_WARNING, "url_fonte", name,
+                _issue(position, SEVERITY_ERROR, "url_fonte", name,
                        "url_fonte vazia: a origem do registro não é rastreável")
             )
         elif not _is_http_url(source):

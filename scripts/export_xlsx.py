@@ -18,7 +18,7 @@ from pathlib import Path
 from deduplicate import (
     ClinicFinderError,
     backup_file,
-    clean_value,
+    excel_text_value,
     header_key,
     normalize_text,
     read_csv_file,
@@ -117,6 +117,7 @@ def export_xlsx(
 
         for column, header in enumerate(csv_file.headers, 1):
             cell = sheet.cell(row=1, column=column, value=header)
+            cell.data_type = "s"
             cell.fill = header_fill
             cell.font = header_font
             cell.alignment = Alignment(horizontal="center", vertical="center")
@@ -124,8 +125,11 @@ def export_xlsx(
         for row_index, row in enumerate(csv_file.rows, 2):
             for column, value in enumerate(row, 1):
                 cell = sheet.cell(
-                    row=row_index, column=column, value=clean_value(value)
+                    row=row_index,
+                    column=column,
+                    value=excel_text_value(value),
                 )
+                cell.data_type = "s"
                 cell.alignment = Alignment(vertical="top", wrap_text=True)
 
         if status_col >= 0:

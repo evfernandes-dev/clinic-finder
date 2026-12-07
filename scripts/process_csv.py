@@ -33,6 +33,7 @@ from deduplicate import (
     map_headers,
     map_record_to_standard,
     output_headers,
+    prepare_report_path,
     read_csv_file,
     record_from_row,
     sample_items,
@@ -177,10 +178,20 @@ def create_csv(
     full: bool = False,
 ) -> dict:
     records, warnings = read_records_input(input_path)
+    if not records:
+        raise ClinicFinderError(
+            "Nenhum registro encontrado; nenhum CSV foi criado."
+        )
     warnings.extend(_quality_warnings(records))
     outcome = deduplicate_records(records)
     output_path = Path(output_path)
     headers = output_headers(full)
+    report_path, report_backup = prepare_report_path(
+        report_path,
+        [input_path, output_path],
+        force=force,
+        backup=not dry_run,
+    )
     backup = None
 
     if not dry_run:
@@ -198,7 +209,7 @@ def create_csv(
         write_csv_file(output_path, headers, rows)
         if report_path:
             write_duplicate_report(
-                Path(report_path),
+                report_path,
                 outcome.exact_duplicates,
                 outcome.suspected_duplicates,
             )
@@ -220,6 +231,7 @@ def create_csv(
         "exact_duplicates": sample_items(outcome.exact_duplicates),
         "suspected_duplicates": sample_items(outcome.suspected_duplicates),
         "backup": str(backup) if backup else None,
+        "report_backup": str(report_backup) if report_backup else None,
         "dry_run": dry_run,
     }
 
@@ -231,10 +243,15 @@ def merge_csv(
     output_path=None,
     force: bool = False,
     add_missing_columns: bool = False,
+    add_compact_columns: bool = False,
     column_maps=None,
     dry_run: bool = False,
     report_path=None,
 ) -> dict:
+    if add_missing_columns and add_compact_columns:
+        raise ClinicFinderError(
+            "Use --add-missing-columns ou --add-compact-columns, não os dois."
+        )
     input_path = Path(input_path)
     into_path = Path(into_path)
     existing = read_csv_file(into_path)
@@ -285,6 +302,22 @@ def merge_csv(
             field_to_header[field] = header
             added_columns.append(header)
             used_headers.add(header)
+    elif add_compact_columns:
+        used_headers = set(output_headers)
+        for header in DEFAULT_COLUMNS:
+            field = OUTPUT_FIELD_MAP.get(header, header)
+            if field in field_to_header:
+                continue
+            new_header = header
+            if new_header in used_headers:
+                counter = 2
+                while f"{header}_{counter}" in used_headers:
+                    counter += 1
+                new_header = f"{header}_{counter}"
+            output_headers.append(new_header)
+            field_to_header[field] = new_header
+            added_columns.append(new_header)
+            used_headers.add(new_header)
 
     dropped_fields = []
     for field in STANDARD_COLUMNS:
@@ -318,6 +351,12 @@ def merge_csv(
     else:
         output_path = Path(output_path)
 
+    report_path, report_backup = prepare_report_path(
+        report_path,
+        [input_path, into_path, output_path],
+        force=force,
+        backup=not dry_run,
+    )
     overwriting_original = output_path.resolve() == into_path.resolve()
     output_exists = output_path.exists()
     if output_exists and not force:
@@ -350,9 +389,7 @@ def merge_csv(
             bom=True,
         )
         if report_path:
-            write_duplicate_report(
-                Path(report_path), exact, suspected
-            )
+            write_duplicate_report(report_path, exact, suspected)
 
     return {
         "ok": True,
@@ -371,11 +408,13 @@ def merge_csv(
         "columns_mapped": mapping,
         "columns_unmapped": unmapped,
         "added_columns": added_columns,
+        "compact_columns": add_compact_columns,
         "output_columns": output_headers,
         "warnings": warnings,
         "exact_duplicates": sample_items(exact),
         "suspected_duplicates": sample_items(suspected),
         "backup": str(backup) if backup else None,
+        "report_backup": str(report_backup) if report_backup else None,
         "dry_run": dry_run,
     }
 
@@ -422,7 +461,10 @@ def filter_csv(
         )
     records, warnings = read_records_input(input_path)
     if not records:
-        warnings.append("O arquivo de entrada não contém registros.")
+        raise ClinicFinderError(
+            "O arquivo de entrada não contém registros; "
+            "nenhum CSV foi criado."
+        )
 
     outcome = split_records(records, spec)
     prefix = prefix or default_prefix(spec)
@@ -431,6 +473,12 @@ def filter_csv(
         bucket: output_dir / f"{prefix}_{suffix}.csv"
         for bucket, suffix in BUCKET_SUFFIXES.items()
     }
+    report_path, report_backup = prepare_report_path(
+        report_path,
+        [input_path, *targets.values()],
+        force=force,
+        backup=not dry_run,
+    )
     existing = [str(path) for path in targets.values() if path.exists()]
     if existing and not force:
         message = (
@@ -451,11 +499,14 @@ def filter_csv(
     }
     headers = output_headers(full)
     outputs = {suffix: None for suffix in BUCKET_SUFFIXES.values()}
+    backups = {}
     if not dry_run:
         for bucket, path in targets.items():
             bucket_records = buckets[bucket]
             if not bucket_records:
                 continue
+            if path.exists():
+                backups[str(path)] = str(backup_file(path))
             rows = [
                 build_output_row(record, headers)
                 for record in bucket_records
@@ -481,7 +532,7 @@ def filter_csv(
                 ]
                 for item in outcome.details
             ]
-            write_csv_file(Path(report_path), FILTER_REPORT_HEADERS, rows)
+            write_csv_file(report_path, FILTER_REPORT_HEADERS, rows)
             report = str(report_path)
 
     return {
@@ -498,7 +549,9 @@ def filter_csv(
         "unverified": len(outcome.unverified),
         "prefix": prefix,
         "outputs": outputs,
+        "backups": backups,
         "report": report,
+        "report_backup": str(report_backup) if report_backup else None,
         "warnings": warnings,
         "outside_samples": _filter_samples(outcome.details, OUTSIDE),
         "unverified_samples": _filter_samples(outcome.details, UNVERIFIED),
@@ -518,19 +571,21 @@ def _is_compact_csv(path) -> bool:
     return (
         "clinica" in keys
         and "whatsapp_confirmado" in keys
-        and "endereco" not in keys
         and "cidade" not in keys
     )
 
 
 def validate_input(
-    input_path, *, strict: bool = False, report_path=None
+    input_path, *, strict: bool = False, report_path=None, force: bool = False
 ) -> dict:
     records, warnings = read_records_input(input_path)
     compact = _is_compact_csv(input_path)
     result = validate_records(records, compact=compact)
+    report_path, report_backup = prepare_report_path(
+        report_path, [input_path], force=force
+    )
     if report_path:
-        write_issues_report(Path(report_path), result["issues"])
+        write_issues_report(report_path, result["issues"])
     valid = result["errors"] == 0 and (
         not strict or result["warnings"] == 0
     )
@@ -549,6 +604,7 @@ def validate_input(
         "completeness_score": result["completeness_score"],
         "field_completeness": result["field_completeness"],
         "report": str(report_path) if report_path else None,
+        "report_backup": str(report_backup) if report_backup else None,
         "warnings": warnings,
         "issues": result["issues"][:200],
         "issues_truncated": len(result["issues"]) > 200,
@@ -725,7 +781,12 @@ def build_parser() -> argparse.ArgumentParser:
     merge.add_argument(
         "--add-missing-columns",
         action="store_true",
-        help="Adiciona colunas padrão ausentes ao CSV existente",
+        help="Adiciona todas as colunas internas ausentes ao CSV existente",
+    )
+    merge.add_argument(
+        "--add-compact-columns",
+        action="store_true",
+        help="Adiciona só as colunas do modelo compacto (inclui whatsapp_confirmado)",
     )
     merge.add_argument(
         "--map",
@@ -752,6 +813,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     validate.add_argument(
         "--report", help="CSV opcional com a lista de problemas"
+    )
+    validate.add_argument(
+        "--force",
+        action="store_true",
+        help="Permite sobrescrever o relatório existente (cria backup .bak)",
     )
 
     inspect = subparsers.add_parser(
@@ -781,6 +847,7 @@ def main(argv=None) -> int:
                 output_path=args.output,
                 force=args.force,
                 add_missing_columns=args.add_missing_columns,
+                add_compact_columns=args.add_compact_columns,
                 column_maps=parse_column_maps(args.column_maps),
                 dry_run=args.dry_run,
                 report_path=args.report,
@@ -801,6 +868,7 @@ def main(argv=None) -> int:
                 args.input,
                 strict=args.strict,
                 report_path=args.report,
+                force=args.force,
             )
             if not summary["valid"]:
                 exit_code = 3

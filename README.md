@@ -23,8 +23,8 @@ ou não pôde ser verificado. Nenhum telefone, e-mail ou especialidade é invent
   verificados usando os campos publicados, sem adivinhar pelo nome da clínica.
 - **Dados rastreáveis** — cada linha guarda a URL da página de origem em
   `fonte` (no JSON interno, `url_fonte`).
-- **Sem duplicatas silenciosas** — duplicata exata é removida; duplicata
-  suspeita é mantida e listada para revisão.
+- **Deduplicação conservadora** — remove só com nome + endereço ou nome +
+  telefone + fonte compatível; filiais e casos duvidosos ficam e são listados.
 - **WhatsApp confirmado na fonte** — `whatsapp_confirmado` marca `sim` somente
   quando a página pública diz WhatsApp ou linka `wa.me`; nada de login ou envio
   de mensagem.
@@ -151,7 +151,7 @@ O agente então:
 | Comando | O que faz |
 | --- | --- |
 | `filter` | Separa registros em confirmados, fora da região e não verificados. |
-| `validate` | Verifica qualidade dos registros e aponta problemas. |
+| `validate` | Verifica qualidade; fonte ausente é erro e entrada vazia é inválida. |
 | `create` | Cria um CSV no modelo compacto a partir de JSON, JSONL, CSV ou TSV. |
 | `merge` | Adiciona somente registros novos a um CSV existente. |
 | `inspect` | Mostra cabeçalhos, dialeto, encoding e mapeamento detectado. |
@@ -173,18 +173,22 @@ python scripts/process_csv.py filter --help
 
 O prefixo padrão é `clinicas_<local>`. `--report` grava a classificação de cada
 linha com o motivo. `--dry-run` pré-visualiza e `--force` só deve ser usado com
-autorização.
+autorização; com `--force`, CSVs existentes ganham `.bak` antes da sobrescrita.
+Entrada vazia é erro e não cria arquivo.
 
 ### Formato do CSV
 
 O CSV final usa o modelo compacto:
 
-`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin`
+`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin,`
+`endereco`
 
-O JSON de pesquisa pode incluir também especialidade, endereço, bairro, cidade,
-estado, país, WhatsApp, site e os demais campos internos. Eles são usados no
-filtro geográfico e na deduplicação, mas não são exportados por padrão. Use
-`--full` no `create` ou no `filter` para gerar as 15 colunas internas.
+O JSON de pesquisa pode incluir também especialidade, bairro, cidade, estado,
+país, WhatsApp, site e os demais campos internos. Eles são usados no filtro
+geográfico e na deduplicação, mas não são exportados por padrão. O `endereco`
+fica no modelo compacto para preservar filiais e evitar readição em merges
+repetidos. Use `--full` no `create` ou no `filter` para gerar as 15 colunas
+internas.
 
 `whatsapp_confirmado` aceita `sim`, `nao`, `nao_verificado` ou vazio. `sim`
 significa que a página pública diz WhatsApp ou linka `wa.me` — não é uma
@@ -199,8 +203,35 @@ O `export_xlsx.py` requer `openpyxl` (opcional; o CSV continua sem ele). Também
 é possível aplicar formatação condicional no Excel para
 `whatsapp_confirmado = "sim"`.
 
+`--report` recusa sobrescrever um relatório existente sem `--force`, cria `.bak`
+e não aceita caminho igual à entrada ou à saída. CSVs gerados pela skill
+prefixam fórmulas (`=`, `+SUM`, `-`, `@`) com apóstrofo, mas telefones válidos
+com `+55` ficam sem o apóstrofo; o XLSX grava todos como texto.
+
 Detalhes de dialeto, sinônimos de cabeçalho, deduplicação e código de saída em
 [`references/csv-format.md`](references/csv-format.md).
+
+### Fluxo simples para um CSV existente
+
+Se você já tem a planilha compacta e quer só adicionar clínicas novas com status
+de WhatsApp e endereço:
+
+```bash
+python scripts/process_csv.py merge \
+  --input novos.json \
+  --into "Clinicas PE.csv" \
+  --add-compact-columns
+
+python scripts/export_xlsx.py \
+  --input "Clinicas PE_atualizado.csv" \
+  --output "Clinicas PE.xlsx"
+```
+
+`--add-compact-columns` adiciona apenas as colunas do modelo compacto que
+estiverem faltando — na prática, `whatsapp_confirmado` e `endereco` — e mantém a
+ordem das colunas antigas. Não use `--add-missing-columns` nesse fluxo: ele
+adiciona todas as 15 colunas internas e deixa a planilha mais complexa do que o
+necessário.
 
 ## Como funciona
 

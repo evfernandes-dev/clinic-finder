@@ -16,7 +16,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # Ubuntu 24.04 still provides Python 3.9 via setup-python; the
+        # ubuntu-latest image moved to 26.04, where 3.9 is unavailable.
+        os: [ubuntu-24.04, windows-latest]
         python-version: ["3.9", "3.12", "3.13"]
 
     steps:

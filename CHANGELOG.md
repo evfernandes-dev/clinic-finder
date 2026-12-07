@@ -4,6 +4,50 @@ Todas as mudanças relevantes deste projeto são registradas aqui. O formato seg
 o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa
 versionamento semântico.
 
+## [1.2.3] - 2026-12-07
+
+### Corrigido
+
+- Telefones válidos com `+55` não recebem mais apóstrofo no CSV; fórmulas como
+  `+SUM(A1)` continuam neutralizadas.
+- `filter --force` cria `.bak` de cada CSV de saída existente.
+- Lista vazia não gera CSV: `create`/`filter` retornam erro e `validate`
+  reporta erro de entrada vazia.
+- Registro sem `url_fonte` agora é erro no `validate`, não apenas aviso.
+
+## [1.2.2] - 2026-12-07
+
+### Corrigido
+
+- `endereco` agora faz parte do modelo compacto, preservando filiais no fluxo
+  `filter -> create -> merge`.
+- Deduplicação em CSV antigo sem endereço: nome + telefone + mesma fonte é
+  duplicata; fonte diferente é suspeita, sem apagar filiais.
+- Merge idempotente: rodar o mesmo merge duas vezes não duplica a segunda.
+- `--report` não sobrescreve arquivo existente sem `--force`, cria `.bak` e
+  rejeita caminho igual à entrada ou à saída.
+- Células iniciadas por `=`, `+`, `-` ou `@` são neutralizadas no CSV e gravadas
+  como texto no XLSX; telefones com `+55` continuam corretos.
+- Linha com mais células que o cabeçalho gera erro claro em vez de descartar a
+  célula extra.
+- CI do Ubuntu usa `ubuntu-24.04` para manter Python 3.9 disponível.
+
+## [1.2.1] - 2026-12-07
+
+### Corrigido
+
+- Deduplicação não remove mais duas clínicas de nomes diferentes só porque
+  compartilham telefone e endereço; esse caso vira suspeito.
+- `500` e `5000` não são mais tratados como o mesmo número de endereço.
+- Mesmo nome + mesmo telefone com endereços conflitantes vira suspeito, para
+  preservar filiais.
+
+### Adicionado
+
+- `merge --add-compact-columns`: adiciona apenas as colunas do modelo compacto
+  ao CSV existente, sem inflar a planilha com as 15 colunas internas.
+- Testes de regressão em `tests/test_dedup_regressions.py` e no merge compacto.
+
 ## [1.2.0] - 2026-12-07
 
 ### Adicionado

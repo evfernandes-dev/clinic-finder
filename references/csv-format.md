@@ -1,6 +1,6 @@
 # Formato CSV
 
-## Modelo final (7 colunas)
+## Modelo final (8 colunas)
 
 | Coluna | Conteúdo | Exemplo |
 | --- | --- | --- |
@@ -11,6 +11,7 @@
 | `fonte` | URL exata da página pública consultada | https://diretorio.exemplo/clinica |
 | `instagram` | URL do perfil público no Instagram | https://instagram.com/clinica |
 | `linkedin` | URL do perfil público no LinkedIn | https://linkedin.com/company/clinica |
+| `endereco` | Logradouro e número publicados | Rua das Flores, 123 |
 
 Campos ausentes ficam vazios. Nunca preencha por inferência. `fonte` deve ser a
 URL exata da fonte consultada, não a página inicial do diretório. `instagram` e
@@ -48,8 +49,10 @@ deduplicação e o modo `--full`:
 
 - `nome_clinica` é exportado como `clinica`.
 - `url_fonte` é exportado como `fonte`.
-- `endereco`, `bairro`, `cidade`, `estado` e `pais` são usados pelo comando
-  `filter` e pela deduplicação; não aparecem no modelo compacto.
+- `endereco` é exportado no modelo compacto para preservar filiais e permitir
+  merge idempotente.
+- `bairro`, `cidade`, `estado` e `pais` são usados pelo comando `filter` e pela
+  deduplicação; não aparecem no modelo compacto.
 - `--full` exporta todas as 15 colunas internas, com os nomes internos
   (`nome_clinica`, `url_fonte` etc.).
 
@@ -60,6 +63,21 @@ deduplicação e o modo `--full`:
 - Vírgulas, aspas, quebras de linha e acentos são escapados pelo módulo `csv` do Python.
 - Se o arquivo existente tiver colunas desconhecidas, elas são preservadas; novos registros recebem vazio nelas.
 - Se nenhuma coluna existente for reconhecida, o script falha e pede mapeamento manual (`--map campo="Coluna"`).
+
+## Segurança de saída
+
+- `--report` não sobrescreve arquivo existente sem `--force`; com `--force`, cria
+  um `.bak`. O caminho do relatório não pode ser igual à entrada ou à saída.
+- `filter --force` também cria `.bak` para cada CSV de saída existente.
+- Células de dados que começam com `=`, `+`, `-` ou `@` recebem um apóstrofo no
+  CSV para o Excel tratá-las como texto. Exceção: telefone válido em coluna de
+  telefone (`+55 (81) 99999-8888`) fica sem apóstrofo; `+SUM(A1)` continua
+  protegido. O XLSX grava o valor normal como texto.
+- Linha com mais células que o cabeçalho gera `CsvFormatError` com o número da
+  linha; não há truncamento silencioso. Linha com menos células é completada com
+  vazio e contada em `ragged_rows`.
+- Entrada vazia não cria CSV; `create` e `filter` retornam erro, e `validate`
+  reporta erro de registro vazio. Registro sem `url_fonte` é erro no `validate`.
 
 ## Sinônimos de cabeçalho reconhecidos
 
@@ -84,25 +102,31 @@ O mapeamento ignora maiúsculas, acentos e pontuação. Exemplos:
 
 ## Deduplicação
 
-Duplicata exata removida quando há dois sinais fortes, por exemplo:
+Duplicata exata removida somente quando há dois sinais fortes e compatíveis:
 
 - mesmo nome normalizado + mesmo endereço
-- mesmo nome normalizado + mesmo telefone
-- mesmo telefone + mesmo endereço
+- mesmo nome normalizado + mesmo telefone + mesma fonte, desde que os endereços
+  não conflitem (inclusive quando o CSV antigo não tem endereço)
 - mesmo site da clínica + mesmo endereço
+- mesmo site + mesmo nome, sem endereço nos dois registros
 
-Filiais/unidades com o mesmo nome e endereços diferentes são preservadas. Casos duvidosos são mantidos e listados como suspeitos:
+Filiais/unidades com o mesmo nome e endereços diferentes são preservadas, mesmo
+que compartilhem telefone. Casos duvidosos são mantidos e listados como
+suspeitos:
 
 - mesmo nome na mesma cidade
-- mesmo telefone com endereços diferentes
-- mesmo endereço com nomes diferentes
+- mesmo nome + telefone com fonte diferente ou ausente
+- mesmo telefone com endereços diferentes (possível filial)
+- mesmo endereço com nomes diferentes (possível compartilhamento)
+- telefone + endereço sem nome igual
 - nomes muito semelhantes na mesma cidade
 
-Telefones são normalizados para dígitos; prefixo de país 55 e zero de tronco são removidos. Sites ignoram esquema, `www`, barra final e query string. Endereços ignoram acentos, pontuação, CEP e abreviações comuns (`r.`, `av.`, `al.`).
+Telefones são normalizados para dígitos; prefixo de país 55 e zero de tronco são removidos. Sites ignoram esquema, `www`, barra final e query string. Endereços ignoram acentos, pontuação, CEP e abreviações comuns (`r.`, `av.`, `al.`). A comparação de endereço respeita limite de palavra: `500` não casa com `5000`.
 
-Quando o CSV de saída usa o modelo compacto, endereço e cidade não estão no
-arquivo. Nesse caso, deduplique o JSON antes de exportar (o `create` faz isso) ou
-aceite que a deduplicação de um CSV existente use apenas nome, telefone e site.
+Com `endereco` no modelo compacto, filiais com o mesmo nome e telefone continuam
+distinguíveis. Se o CSV antigo não tiver endereço, nome + telefone só é duplicata
+quando a fonte também é a mesma; fonte diferente mantém a linha como suspeita.
+Isso evita readicionar a mesma clínica em merges repetidos sem apagar filiais.
 
 ## Modos dos scripts
 
@@ -127,6 +151,10 @@ python scripts/process_csv.py inspect --input clinicas_existentes.csv
 
 # Adicionar somente novos registros (saída: clinicas_existentes_atualizado.csv)
 python scripts/process_csv.py merge --input records.json --into clinicas_existentes.csv
+
+# Adicionar só a coluna whatsapp_confirmado ao modelo compacto existente
+python scripts/process_csv.py merge --input records.json --into clinicas_existentes.csv \
+  --add-compact-columns
 
 # Mapeamento manual quando o cabeçalho não é reconhecido
 python scripts/process_csv.py merge --input records.json --into existente.csv \

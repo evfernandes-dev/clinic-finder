@@ -92,3 +92,31 @@ deduplicação, do filtro e do verde no XLSX.
 
 O CSV visível não ganha essas colunas. O XLSX usa o mestre para pintar o
 telefone de verde quando o WhatsApp foi confirmado na fonte.
+
+## Limitações de busca
+
+- A skill **não pesquisa sozinha**. O agente precisa ter web search, MCP de
+  navegador ou Playwright.
+- Sites podem bloquear, pedir login, mostrar CAPTCHA ou mudar. A skill não
+  contorna essas proteções.
+- Não há garantia de encontrar todas as clínicas; o CSV é um retrato das
+  páginas públicas consultadas.
+- O WhatsApp é confirmado apenas por evidência pública (`wa.me` ou texto da
+  fonte). Não é prova de que a conta existe.
+- Instagram, LinkedIn e status ativo podem ficar como `nao_verificado` quando a
+  fonte não permite confirmar.
+- Filiais e duplicatas ambíguas podem exigir revisão manual.
+- CSV não guarda cor; o verde só existe no XLSX.
+
+A skill é autocontida: `SKILL.md`, scripts e referências ficam neste
+repositório. A única dependência externa é a ferramenta de busca do agente.
+
+## Testes
+
+```bash
+python -B -m unittest discover -s tests -q
+```
+
+## Licença
+
+MIT. Veja [LICENSE](LICENSE).

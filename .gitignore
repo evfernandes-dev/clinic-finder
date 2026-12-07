@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+clinic-finder-tmp/
+*.bak
+clinicas_*.csv
+clinicas_*_atualizado.csv
+clinicas_*_fora_da_regiao.csv
+clinicas_*_nao_verificados.csv
+*_duplicados_suspeitos.csv

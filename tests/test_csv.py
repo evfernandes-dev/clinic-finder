@@ -1,0 +1,601 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import deduplicate as dd
+import process_csv as pc
+
+
+def make_record(**overrides):
+    record = {column: "" for column in dd.STANDARD_COLUMNS}
+    record.update(overrides)
+    return record
+
+
+def write_json(path, records):
+    path.write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
+
+
+class ClinicFinderTestCase(unittest.TestCase):
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._temp.name)
+
+    def tearDown(self):
+        self._temp.cleanup()
+
+    def read_rows(self, path):
+        parsed = dd.read_csv_file(path)
+        return parsed, [dict(zip(parsed.headers, row)) for row in parsed.rows]
+
+
+class CreateCsvTests(ClinicFinderTestCase):
+    def test_create_writes_utf8_bom_crlf_and_standard_header(self):
+        input_path = self.tmp / "records.json"
+        output_path = self.tmp / "clinicas_recife.csv"
+        write_json(
+            input_path,
+            [
+                make_record(
+                    nome_clinica="Clínica São João",
+                    cidade="Recife",
+                    estado="PE",
+                    endereco="Rua das Flores, 123",
+                )
+            ],
+        )
+
+        summary = pc.create_csv(input_path, output_path)
+
+        self.assertTrue(summary["ok"])
+        raw = output_path.read_bytes()
+        self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
+        self.assertIn(b"\r\n", raw)
+        parsed = dd.read_csv_file(output_path)
+        self.assertEqual(parsed.headers, dd.STANDARD_COLUMNS)
+        self.assertEqual(parsed.delimiter, ",")
+        self.assertEqual(parsed.rows[0][0], "Clínica São João")
+
+    def test_special_characters_roundtrip(self):
+        input_path = self.tmp / "records.json"
+        output_path = self.tmp / "clinicas.csv"
+        name = 'Clínica "São João", Ltda'
+        address = "Rua das Flores, 123\nBoa Viagem"
+        write_json(
+            input_path,
+            [make_record(nome_clinica=name, endereco=address, cidade="Recife")],
+        )
+
+        pc.create_csv(input_path, output_path)
+        parsed = dd.read_csv_file(output_path)
+
+        self.assertEqual(parsed.rows[0][0], name)
+        self.assertEqual(parsed.rows[0][2], address)
+
+    def test_create_deduplicates_exact_duplicates(self):
+        input_path = self.tmp / "records.json"
+        output_path = self.tmp / "clinicas.csv"
+        duplicate = make_record(
+            nome_clinica="Clínica Alfa",
+            cidade="Recife",
+            telefone="(81) 3333-4444",
+        )
+        write_json(
+            input_path,
+            [duplicate, dict(duplicate), make_record(
+                nome_clinica="Clínica Beta",
+                cidade="Recife",
+                telefone="(81) 4444-5555",
+            )],
+        )
+
+        summary = pc.create_csv(input_path, output_path)
+
+        self.assertEqual(summary["records_written"], 2)
+        self.assertEqual(summary["exact_duplicates_removed"], 1)
+
+    def test_suspected_duplicates_are_kept(self):
+        input_path = self.tmp / "records.json"
+        output_path = self.tmp / "clinicas.csv"
+        write_json(
+            input_path,
+            [
+                make_record(
+                    nome_clinica="Clínica Alfa",
+                    cidade="Recife",
+                    endereco="Rua A, 1",
+                    telefone="(81) 3333-4444",
+                ),
+                make_record(
+                    nome_clinica="Clínica Alfa",
+                    cidade="Recife",
+                    endereco="Rua B, 2",
+                    telefone="(81) 4444-5555",
+                ),
+            ],
+        )
+
+        summary = pc.create_csv(input_path, output_path)
+
+        self.assertEqual(summary["records_written"], 2)
+        self.assertEqual(summary["suspected_duplicates_kept"], 1)
+
+    def test_create_from_csv_input_maps_aliases(self):
+        input_path = self.tmp / "entrada.csv"
+        output_path = self.tmp / "saida.csv"
+        input_path.write_bytes(
+            "Nome;Cidade;Telefone\nClínica Alfa;Recife;(81) 3333-4444\n".encode(
+                "utf-8-sig"
+            )
+        )
+
+        pc.create_csv(input_path, output_path)
+        _, rows = self.read_rows(output_path)
+
+        self.assertEqual(rows[0]["nome_clinica"], "Clínica Alfa")
+        self.assertEqual(rows[0]["cidade"], "Recife")
+        self.assertEqual(rows[0]["telefone"], "(81) 3333-4444")
+
+    def test_create_refuses_to_overwrite_existing_output(self):
+        input_path = self.tmp / "records.json"
+        output_path = self.tmp / "clinicas.csv"
+        output_path.write_text("existente", encoding="utf-8")
+        write_json(input_path, [make_record(nome_clinica="Clínica Alfa")])
+
+        with self.assertRaises(dd.ClinicFinderError):
+            pc.create_csv(input_path, output_path)
+
+        self.assertEqual(output_path.read_text(encoding="utf-8"), "existente")
+
+
+class MergeCsvTests(ClinicFinderTestCase):
+    def write_existing(self, rows, headers=None, delimiter=",", newline="\r\n"):
+        path = self.tmp / "clinicas_existentes.csv"
+        headers = headers or dd.STANDARD_COLUMNS
+        dd.write_csv_file(
+            path, headers, rows, delimiter=delimiter, newline=newline
+        )
+        return path
+
+    def test_merge_preserves_existing_rows_and_writes_copy(self):
+        existing = self.write_existing(
+            [
+                [
+                    "Clínica Antiga",
+                    "Clínica médica",
+                    "Rua Velha, 10",
+                    "Centro",
+                    "Recife",
+                    "PE",
+                    "Brasil",
+                    "(81) 3333-4444",
+                    "",
+                    "",
+                    "https://antiga.example",
+                    "https://fonte.example/antiga",
+                ],
+                [
+                    "Clínica Segunda",
+                    "Odontologia",
+                    "Rua Velha, 20",
+                    "Centro",
+                    "Recife",
+                    "PE",
+                    "Brasil",
+                    "(81) 4444-5555",
+                    "",
+                    "",
+                    "https://segunda.example",
+                    "https://fonte.example/segunda",
+                ],
+            ]
+        )
+        original_bytes = existing.read_bytes()
+        input_path = self.tmp / "novos.json"
+        write_json(
+            input_path,
+            [
+                make_record(
+                    nome_clinica="Clínica Nova",
+                    cidade="Recife",
+                    telefone="(81) 5555-6666",
+                )
+            ],
+        )
+
+        summary = pc.merge_csv(input_path, existing)
+
+        expected_output = self.tmp / "clinicas_existentes_atualizado.csv"
+        self.assertEqual(summary["output"], str(expected_output))
+        self.assertEqual(summary["added"], 1)
+        self.assertEqual(existing.read_bytes(), original_bytes)
+        parsed = dd.read_csv_file(expected_output)
+        self.assertEqual(len(parsed.rows), 3)
+        self.assertEqual(parsed.rows[0][0], "Clínica Antiga")
+        self.assertEqual(parsed.rows[1][0], "Clínica Segunda")
+        self.assertEqual(parsed.rows[2][0], "Clínica Nova")
+
+    def test_merge_maps_custom_headers_and_preserves_semicolon(self):
+        headers = [
+            "Nome da Clínica",
+            "Especialidade",
+            "Endereço",
+            "Bairro",
+            "Cidade",
+            "UF",
+            "País",
+            "Telefone",
+            "WhatsApp",
+            "E-mail",
+            "Website",
+            "Fonte",
+        ]
+        existing = self.write_existing(
+            [
+                [
+                    "Clínica Antiga",
+                    "Clínica médica",
+                    "Rua Velha, 10",
+                    "Centro",
+                    "Recife",
+                    "PE",
+                    "Brasil",
+                    "(81) 3333-4444",
+                    "",
+                    "",
+                    "",
+                    "",
+                ]
+            ],
+            headers=headers,
+            delimiter=";",
+        )
+        input_path = self.tmp / "novos.json"
+        write_json(
+            input_path,
+            [
+                make_record(
+                    nome_clinica="Clínica Nova",
+                    especialidade="Dermatologia",
+                    endereco="Rua Nova, 30",
+                    bairro="Boa Viagem",
+                    cidade="Recife",
+                    estado="PE",
+                    pais="Brasil",
+                    telefone="(81) 99999-8888",
+                    whatsapp="(81) 98888-7777",
+                    email="contato@nova.example",
+                    site="https://nova.example",
+                    url_fonte="https://fonte.example/nova",
+                )
+            ],
+        )
+
+        summary = pc.merge_csv(input_path, existing)
+
+        parsed, rows = self.read_rows(Path(summary["output"]))
+        self.assertEqual(parsed.delimiter, ";")
+        self.assertEqual(parsed.headers, headers)
+        self.assertEqual(rows[1]["Nome da Clínica"], "Clínica Nova")
+        self.assertEqual(rows[1]["Especialidade"], "Dermatologia")
+        self.assertEqual(rows[1]["Telefone"], "(81) 99999-8888")
+        self.assertEqual(rows[1]["WhatsApp"], "(81) 98888-7777")
+        self.assertEqual(rows[1]["UF"], "PE")
+        self.assertEqual(rows[1]["Fonte"], "https://fonte.example/nova")
+
+    def test_merge_skips_exact_duplicate_and_keeps_branch(self):
+        existing = self.write_existing(
+            [
+                [
+                    "Clínica Alfa",
+                    "",
+                    "Rua A, 1",
+                    "",
+                    "Recife",
+                    "PE",
+                    "Brasil",
+                    "(81) 3333-4444",
+                    "",
+                    "",
+                    "",
+                    "",
+                ]
+            ]
+        )
+        input_path = self.tmp / "novos.json"
+        write_json(
+            input_path,
+            [
+                make_record(
+                    nome_clinica="Clínica Alfa",
+                    cidade="Recife",
+                    endereco="Rua A, 1",
+                    telefone="(81) 3333-4444",
+                ),
+                make_record(
+                    nome_clinica="Clínica Alfa",
+                    cidade="Recife",
+                    endereco="Rua B, 2",
+                    telefone="(81) 4444-5555",
+                ),
+            ],
+        )
+
+        summary = pc.merge_csv(input_path, existing)
+
+        self.assertEqual(summary["added"], 1)
+        self.assertEqual(summary["skipped_exact_duplicates"], 1)
+        self.assertEqual(summary["suspected_duplicates_kept"], 1)
+        parsed = dd.read_csv_file(Path(summary["output"]))
+        self.assertEqual(len(parsed.rows), 2)
+
+    def test_merge_unknown_headers_requires_mapping(self):
+        existing = self.write_existing([["Clínica Antiga", "Recife"]], headers=["Foo", "Bar"])
+        input_path = self.tmp / "novos.json"
+        write_json(
+            input_path,
+            [make_record(nome_clinica="Clínica Nova", cidade="Recife")],
+        )
+
+        with self.assertRaises(dd.ColumnMappingError):
+            pc.merge_csv(input_path, existing)
+
+        summary = pc.merge_csv(
+            input_path,
+            existing,
+            column_maps={"nome_clinica": "Foo", "cidade": "Bar"},
+        )
+        self.assertEqual(summary["added"], 1)
+        parsed = dd.read_csv_file(Path(summary["output"]))
+        self.assertEqual(parsed.headers, ["Foo", "Bar"])
+        self.assertEqual(parsed.rows[1][0], "Clínica Nova")
+
+    def test_merge_add_missing_columns(self):
+        existing = self.write_existing(
+            [["Clínica Antiga", "Recife"]],
+            headers=["nome_clinica", "cidade"],
+        )
+        input_path = self.tmp / "novos.json"
+        write_json(
+            input_path,
+            [
+                make_record(
+                    nome_clinica="Clínica Nova",
+                    cidade="Recife",
+                    telefone="(81) 3333-4444",
+                )
+            ],
+        )
+
+        summary = pc.merge_csv(
+            input_path, existing, add_missing_columns=True
+        )
+
+        self.assertIn("telefone", summary["added_columns"])
+        parsed, rows = self.read_rows(Path(summary["output"]))
+        self.assertIn("telefone", parsed.headers)
+        self.assertEqual(rows[0]["telefone"], "")
+        self.assertEqual(rows[1]["telefone"], "(81) 3333-4444")
+
+    def test_merge_refuses_overwrite_without_force_and_backs_up_with_force(self):
+        existing = self.write_existing(
+            [
+                [
+                    "Clínica Antiga",
+                    "",
+                    "",
+                    "",
+                    "Recife",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                ]
+            ]
+        )
+        original_bytes = existing.read_bytes()
+        input_path = self.tmp / "novos.json"
+        write_json(
+            input_path,
+            [make_record(nome_clinica="Clínica Nova", cidade="Recife")],
+        )
+
+        with self.assertRaises(dd.ClinicFinderError):
+            pc.merge_csv(input_path, existing, output_path=existing)
+
+        summary = pc.merge_csv(
+            input_path, existing, output_path=existing, force=True
+        )
+        backup = Path(str(existing) + ".bak")
+        self.assertTrue(backup.exists())
+        self.assertEqual(backup.read_bytes(), original_bytes)
+        parsed = dd.read_csv_file(existing)
+        self.assertEqual(len(parsed.rows), 2)
+        self.assertEqual(summary["added"], 1)
+
+    def test_merge_refuses_existing_output_and_force_backs_it_up(self):
+        existing = self.write_existing(
+            [["Clínica Antiga", "", "", "", "Recife", "", "", "", "", "", "", ""]]
+        )
+        output = self.tmp / "out.csv"
+        output.write_text("conteudo antigo", encoding="utf-8")
+        input_path = self.tmp / "novos.json"
+        write_json(
+            input_path,
+            [make_record(nome_clinica="Clínica Nova", cidade="Recife")],
+        )
+
+        with self.assertRaises(dd.ClinicFinderError):
+            pc.merge_csv(input_path, existing, output_path=output)
+
+        summary = pc.merge_csv(
+            input_path, existing, output_path=output, force=True
+        )
+        backup = Path(str(output) + ".bak")
+        self.assertEqual(backup.read_text(encoding="utf-8"), "conteudo antigo")
+        self.assertEqual(summary["added"], 1)
+        parsed = dd.read_csv_file(output)
+        self.assertEqual(len(parsed.rows), 2)
+
+    def test_merge_dry_run_writes_nothing(self):
+        existing = self.write_existing(
+            [["Clínica Antiga", "", "", "", "Recife", "", "", "", "", "", "", ""]]
+        )
+        input_path = self.tmp / "novos.json"
+        write_json(
+            input_path,
+            [make_record(nome_clinica="Clínica Nova", cidade="Recife")],
+        )
+
+        summary = pc.merge_csv(input_path, existing, dry_run=True)
+
+        self.assertTrue(summary["dry_run"])
+        self.assertFalse(
+            (self.tmp / "clinicas_existentes_atualizado.csv").exists()
+        )
+
+    def test_report_is_written(self):
+        existing = self.write_existing(
+            [
+                [
+                    "Clínica Alfa",
+                    "",
+                    "Rua A, 1",
+                    "",
+                    "Recife",
+                    "",
+                    "",
+                    "(81) 3333-4444",
+                    "",
+                    "",
+                    "",
+                    "",
+                ]
+            ]
+        )
+        input_path = self.tmp / "novos.json"
+        report_path = self.tmp / "relatorio.csv"
+        write_json(
+            input_path,
+            [
+                make_record(
+                    nome_clinica="Clínica Alfa",
+                    cidade="Recife",
+                    endereco="Rua A, 1",
+                    telefone="(81) 3333-4444",
+                )
+            ],
+        )
+
+        pc.merge_csv(input_path, existing, report_path=report_path)
+
+        parsed = dd.read_csv_file(report_path)
+        self.assertEqual(parsed.headers, dd.REPORT_HEADERS)
+        self.assertEqual(parsed.rows[0][0], "exato")
+
+
+class DeduplicateTests(ClinicFinderTestCase):
+    def test_normalization_helpers(self):
+        self.assertEqual(
+            dd.normalize_phone("+55 (81) 99999-8888"), "81999998888"
+        )
+        self.assertEqual(dd.normalize_phone("081 3333-4444"), "8133334444")
+        self.assertEqual(
+            dd.normalize_name("Clínica São João LTDA"), "clinica sao joao"
+        )
+        self.assertEqual(
+            dd.normalize_name("Clínica Me Cura"), "clinica me cura"
+        )
+        self.assertEqual(
+            dd.normalize_address("Av. Beira Mar, 500 - CEP 51020-000"),
+            "avenida beira mar 500",
+        )
+        self.assertEqual(
+            dd.normalize_site("https://www.Exemplo.com.br/"), "exemplo.com.br"
+        )
+
+    def test_deduplicate_preserves_extra_columns(self):
+        path = self.tmp / "clinicas.csv"
+        headers = dd.STANDARD_COLUMNS + ["observacao"]
+        first = [
+            "Clínica X",
+            "",
+            "Rua A, 1",
+            "",
+            "Recife",
+            "PE",
+            "Brasil",
+            "(81) 3333-4444",
+            "",
+            "",
+            "",
+            "https://fonte.example/1",
+            "manter",
+        ]
+        second = list(first)
+        second[11] = "https://fonte.example/2"
+        second[12] = "duplicada"
+        dd.write_csv_file(path, headers, [first, second])
+
+        summary = dd.deduplicate_csv_file(path)
+        output = self.tmp / "clinicas_deduplicado.csv"
+        parsed = dd.read_csv_file(output)
+
+        self.assertEqual(summary["unique_records"], 1)
+        self.assertEqual(summary["exact_duplicates_removed"], 1)
+        self.assertEqual(parsed.headers, headers)
+        self.assertEqual(len(parsed.rows), 1)
+        self.assertEqual(parsed.rows[0][-1], "manter")
+
+    def test_deduplicate_refuses_overwrite_without_force(self):
+        path = self.tmp / "clinicas.csv"
+        dd.write_csv_file(
+            path,
+            dd.STANDARD_COLUMNS,
+            [["Clínica X", "", "", "", "Recife", "", "", "", "", "", "", ""]],
+        )
+
+        with self.assertRaises(dd.ClinicFinderError):
+            dd.deduplicate_csv_file(path, output_path=path)
+
+
+class CsvEdgeCaseTests(ClinicFinderTestCase):
+    def test_reads_cp1252_file(self):
+        path = self.tmp / "clinicas.csv"
+        path.write_bytes(
+            "nome_clinica,cidade\r\nClínica São João,Recife\r\n".encode(
+                "cp1252"
+            )
+        )
+
+        parsed = dd.read_csv_file(path)
+
+        self.assertEqual(parsed.encoding, "cp1252")
+        self.assertEqual(parsed.rows[0][0], "Clínica São João")
+
+    def test_inspect_reports_mapping_and_missing_columns(self):
+        path = self.tmp / "clinicas.csv"
+        dd.write_csv_file(
+            path,
+            ["Nome", "Cidade", "Observação"],
+            [["Clínica X", "Recife", "ok"]],
+        )
+
+        info = pc.inspect_csv(path)
+
+        self.assertEqual(info["detected_mapping"]["nome_clinica"], "Nome")
+        self.assertEqual(info["detected_mapping"]["cidade"], "Cidade")
+        self.assertIn("telefone", info["missing_standard_columns"])
+        self.assertIn("Observação", info["unmapped_headers"])
+
+
+if __name__ == "__main__":
+    unittest.main()

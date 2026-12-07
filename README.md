@@ -1,7 +1,7 @@
 # clinic-finder
 
 Encontra clínicas, consultórios, hospitais, UBS e laboratórios com dados
-públicos e gera uma planilha CSV/XLSX. Funciona no Claude Code e no OpenCode.
+públicos e gera CSV/XLSX. Funciona no Claude Code e no OpenCode.
 
 A busca é feita pelo agente. A skill organiza, filtra, valida, remove
 duplicatas e exporta.
@@ -9,17 +9,16 @@ duplicatas e exporta.
 ## O que faz
 
 - pesquisa por estado, cidade, bairro, especialidade e tipo;
-- separa resultados confirmados, fora da região e não verificados;
+- separa confirmados, fora da região e não verificados;
 - mantém uma planilha visível e um CSV mestre separado;
-- adiciona novas clínicas a um CSV existente sem duplicar;
-- preenche campos vazios com `update`;
+- adiciona clínicas novas sem duplicar e preenche campos vazios;
 - gera XLSX com WhatsApp confirmado em verde.
 
 ## Requisitos
 
 - Python 3.9 ou mais novo.
 - Uma ferramenta de busca no agente: web search, MCP de navegador ou Playwright.
-- `openpyxl` só é necessário para gerar XLSX.
+- `openpyxl` só para gerar XLSX.
 
 ## Instalação
 
@@ -43,42 +42,27 @@ As instruções completas estão em `SKILL.md`.
 Peça em linguagem normal:
 
 - “Encontre clínicas em Boa Viagem, Recife.”
-- “Busque dentistas em Lisboa e salve em clinicas_lisboa.csv.”
+- “Adicione novas clínicas ao arquivo clinicas.csv.”
 
-O agente pesquisa, grava o JSON e chama os scripts. Para ver os comandos:
-
-```bash
-python scripts/process_csv.py --help
-```
-
-### Planilha nova
+O agente pesquisa, grava o JSON e chama os scripts. Se quiser rodar na mão:
 
 ```bash
+# planilha nova
 python scripts/process_csv.py create --input clinicas.json --output planilha.csv --master planilha_master.csv
 python scripts/export_xlsx.py --input planilha.csv --master planilha_master.csv --output planilha.xlsx
-```
 
-### Adicionar a uma planilha existente
-
-```bash
+# adicionar a uma planilha existente
 python scripts/process_csv.py merge --input novas.json --into planilha.csv --master planilha_master.csv --output planilha_atualizada.csv --master-output planilha_atualizada_master.csv
-```
 
-### Preencher campos vazios
-
-```bash
+# preencher campos vazios sem sobrescrever
 python scripts/process_csv.py update --master planilha_master.csv --input novas.json --visible planilha.csv --master-output planilha_master_atualizado.csv --visible-output planilha_atualizada.csv --dry-run
-```
 
-Tire o `--dry-run` quando quiser gravar. O `update` não sobrescreve dados existentes.
-
-### Vários estados
-
-```bash
+# vários estados, com retomada
 python scripts/process_csv.py filter --input todas.json --states SP,BA,RS --progress progresso.json --output-dir por_estado
 ```
 
-Rode de novo para retomar. Se o JSON mudar, os estados são reprocessados com `.bak`.
+Tire o `--dry-run` quando quiser gravar. O `update` não sobrescreve dados
+existentes.
 
 ## Colunas
 
@@ -86,12 +70,9 @@ Planilha visível, exatamente:
 
 `clinica, telefone, email, fonte, instagram, linkedin, observacao`
 
-O CSV mestre guarda os campos internos, como endereço, bairro, cidade, estado,
-país, especialidade, tipo, status, WhatsApp e site. Ele é a fonte da
-deduplicação, do filtro e do verde no XLSX.
-
-O CSV visível não ganha essas colunas. O XLSX usa o mestre para pintar o
-telefone de verde quando o WhatsApp foi confirmado na fonte.
+O CSV mestre guarda endereço, cidade, tipo, status, WhatsApp, site e outros
+campos internos. Ele é a fonte da deduplicação, do filtro e do verde no XLSX.
+O CSV visível não ganha essas colunas.
 
 ## Limitações de busca
 
@@ -100,11 +81,10 @@ telefone de verde quando o WhatsApp foi confirmado na fonte.
 - Sites podem bloquear, pedir login, mostrar CAPTCHA ou mudar. A skill não
   contorna essas proteções.
 - Não há garantia de encontrar todas as clínicas; o CSV é um retrato das
-  páginas públicas consultadas.
+  páginas consultadas.
 - O WhatsApp é confirmado apenas por evidência pública (`wa.me` ou texto da
-  fonte). Não é prova de que a conta existe.
-- Instagram, LinkedIn e status ativo podem ficar como `nao_verificado` quando a
-  fonte não permite confirmar.
+  fonte), não por prova de que a conta existe.
+- Instagram, LinkedIn e status ativo podem ficar `nao_verificado`.
 - Filiais e duplicatas ambíguas podem exigir revisão manual.
 - CSV não guarda cor; o verde só existe no XLSX.
 

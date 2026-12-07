@@ -493,6 +493,37 @@ class FinalScopeTest(unittest.TestCase):
         self.assertEqual(second["results"]["PE"]["status"], "skipped")
         self.assertEqual(second["results"]["BA"]["status"], "skipped")
 
+    def test_12c_type_and_specialty_filter(self):
+        source = self.write_json(
+            "tipos.json",
+            [
+                make_record(
+                    nome_clinica="Clinica Cardio",
+                    especialidade="cardiologia",
+                    tipo="clinica",
+                ),
+                make_record(
+                    nome_clinica="Hospital Derma",
+                    especialidade="dermatologia",
+                    tipo="hospital",
+                    endereco="Rua B, 200",
+                ),
+            ],
+        )
+        summary = pc.filter_csv(
+            source,
+            LocationSpec(state="PE", city="Recife"),
+            output_dir=self.tmp / "tipos",
+            type_filter=["clinica"],
+            specialty="cardiologia",
+        )
+
+        self.assertEqual(summary["confirmed"], 1, summary)
+        self.assertEqual(summary["excluded"], 1, summary)
+        self.assertTrue(
+            (self.tmp / "tipos" / "clinicas_recife_fora_do_filtro.csv").exists()
+        )
+
     def test_13_visible_titles_survive_merge_update_xlsx(self):
         source = self.write_json(
             "titulos.json",

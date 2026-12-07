@@ -47,7 +47,7 @@ python scripts/process_csv.py filter --input todas.json --states SP,BA,RS --prog
 
 Rode de novo para retomar; se o JSON mudar, os estados são reprocessados com `.bak`.
 
-Para importar um XLSX existente, recuperando links e telefones verdes:
+Para importar um XLSX existente, recuperando links (inclusive `=HYPERLINK`) e telefones verdes:
 
 ```bash
 python scripts/import_xlsx.py --input planilha.xlsx --output importado.csv --master importado_master.csv
@@ -63,7 +63,7 @@ O CSV mestre guarda também:
 
 `endereco, bairro, cidade, estado, pais, especialidade, tipo, status_ativo, verificado_em, whatsapp_confirmado, whatsapp_evidencia, whatsapp, site`
 
-O mestre é a fonte da deduplicação, do filtro e do verde no XLSX.
+O mestre é a fonte da deduplicação, do filtro e do verde no XLSX. Linha antiga sem endereço e mesmo telefone vai para suspeitos, sem duplicar.
 No XLSX, fonte/Instagram/LinkedIn mostram só o domínio, em link azul; o CSV mantém a URL completa.
 ## Limitações
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -43,6 +44,17 @@ def _cell_link(cell) -> str:
     target = getattr(link, "target", None) if link else None
     if target and str(target).lower().startswith(("http://", "https://")):
         return str(target)
+    value = cell.value
+    if isinstance(value, str) and value.lstrip().upper().startswith(
+        "=HYPERLINK("
+    ):
+        match = re.search(
+            r"""=HYPERLINK\(\s*["']([^"']+)["']""",
+            value,
+            flags=re.IGNORECASE,
+        )
+        if match and match.group(1).lower().startswith(("http://", "https://")):
+            return match.group(1)
     return ""
 
 
@@ -69,7 +81,7 @@ def import_xlsx(
             "openpyxl não está instalado; instale com autorização para importar XLSX."
         ) from exc
 
-    workbook = load_workbook(input_path, data_only=True)
+    workbook = load_workbook(input_path, data_only=False)
     sheet = workbook[sheet_name] if sheet_name else workbook.active
     headers = [
         clean_value(sheet.cell(1, column).value)

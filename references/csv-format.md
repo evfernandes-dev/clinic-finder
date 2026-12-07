@@ -126,8 +126,9 @@ suspeitos:
 Telefones são normalizados para dígitos; prefixo de país 55 e zero de tronco são removidos. Sites ignoram esquema, `www`, barra final e query string. Endereços ignoram acentos, pontuação, CEP e abreviações comuns (`r.`, `av.`, `al.`). A comparação de endereço respeita limite de palavra: `500` não casa com `5000`.
 
 Com `endereco` no mestre, filiais com o mesmo nome e telefone continuam
-distinguíveis. Se a linha antiga não tiver endereço, nome + telefone + mesma
-fonte viram suspeita registrada, sem descartar a antiga nem duplicar a nova.
+distinguíveis. Se a linha antiga não tiver endereço, nome + telefone viram
+suspeita registrada, sem descartar a antiga nem duplicar a nova. O arquivo de
+suspeitos guarda o registro completo do mestre mais `motivo` e `tipo_suspeita`.
 
 ## Modos dos scripts
 

@@ -111,7 +111,9 @@ def _write_master(path, records):
     write_csv_file(path, MASTER_COLUMNS, rows)
 
 
-def _write_suspects(path, exact, suspected, *, force=False, dry_run=False):
+def _write_suspects(
+    path, exact, suspected, *, force=False, dry_run=False, full_items=None
+):
     if not path:
         return None
     path = Path(path)
@@ -128,7 +130,16 @@ def _write_suspects(path, exact, suspected, *, force=False, dry_run=False):
     if not dry_run:
         if path.exists():
             backup_file(path)
-        write_duplicate_report(path, suspect_exact, suspected)
+        if full_items is not None:
+            headers = MASTER_COLUMNS + ["motivo", "tipo_suspeita"]
+            rows = [
+                build_output_row(item["record"], MASTER_COLUMNS)
+                + [item["motivo"], item["tipo"]]
+                for item in full_items
+            ]
+            write_csv_file(path, headers, rows)
+        else:
+            write_duplicate_report(path, suspect_exact, suspected)
     return str(path)
 
 
@@ -369,12 +380,28 @@ def create_csv(
                 outcome.suspected_duplicates,
                 invalid_sources,
             )
+        full_suspect_items = []
+        for kind, items in (
+            ("exato", outcome.exact_duplicates),
+            ("suspeito", outcome.suspected_duplicates),
+        ):
+            for item in items:
+                index = item.get("index")
+                if isinstance(index, int) and 0 <= index < len(records):
+                    full_suspect_items.append(
+                        {
+                            "record": records[index],
+                            "motivo": item.get("motivo", ""),
+                            "tipo": kind,
+                        }
+                    )
         _write_suspects(
             suspects_path,
             outcome.exact_duplicates,
             outcome.suspected_duplicates,
             force=force,
             dry_run=dry_run,
+            full_items=full_suspect_items,
         )
         _write_source_quarantine(
             invalid_path,
@@ -635,11 +662,11 @@ def _weak_source_duplicate(existing: dict, new: dict):
         _is_bare_domain(existing.get(field, ""))
         for field in ("url_fonte", "instagram", "linkedin")
     )
-    if not old_weak:
-        return None
     if not a.address or not b.address:
         return "suspect"
-    return "exact"
+    if old_weak:
+        return "exact"
+    return None
 
 
 def merge_csv(
@@ -704,8 +731,27 @@ def merge_csv(
     accepted, exact, suspected = split_new_records(
         master_records, new_records
     )
+    full_suspect_items = []
+    for kind, items in (("exato", exact), ("suspeito", suspected)):
+        for item in items:
+            index = item.get("index")
+            if isinstance(index, int) and 0 <= index < len(new_records):
+                full_suspect_items.append(
+                    {
+                        "record": new_records[index],
+                        "motivo": item.get("motivo", ""),
+                        "tipo": kind,
+                    }
+                )
+    flagged_indices = {
+        item.get("index") for item in exact + suspected
+    }
+    new_index_by_id = {
+        id(record): index for index, record in enumerate(new_records)
+    }
     weak_accepted = []
     for index, record in enumerate(accepted):
+        original_index = new_index_by_id.get(id(record), index)
         matches = [
             (existing_index, _weak_source_duplicate(existing, record))
             for existing_index, existing in enumerate(master_records)
@@ -714,11 +760,14 @@ def merge_csv(
         if not matches:
             weak_accepted.append(record)
             continue
+        if original_index in flagged_indices:
+            # Already listed as exact/suspected by split_new_records.
+            continue
         kind = "suspect" if (
             len(matches) > 1 or any(level == "suspect" for _, level in matches)
         ) else "exact"
         item = {
-            "index": index,
+            "index": original_index,
             "similar_to": matches[0][0],
             "origem": "existente",
             "motivo": (
@@ -738,6 +787,13 @@ def merge_csv(
             suspected.append(item)
         else:
             exact.append(item)
+        full_suspect_items.append(
+            {
+                "record": record,
+                "motivo": item["motivo"],
+                "tipo": "suspeito" if kind == "suspect" else "exato",
+            }
+        )
     accepted = weak_accepted
 
     if output_path is None:
@@ -805,7 +861,12 @@ def merge_csv(
                 report_path, exact, suspected, invalid_sources
             )
         _write_suspects(
-            suspects_path, exact, suspected, force=force, dry_run=dry_run
+            suspects_path,
+            exact,
+            suspected,
+            force=force,
+            dry_run=dry_run,
+            full_items=full_suspect_items,
         )
         _write_source_quarantine(
             _source_quarantine_path(output_path),

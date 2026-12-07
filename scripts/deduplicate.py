@@ -588,6 +588,11 @@ def suspected_reason(
     both_cities = bool(identity_a.city and identity_b.city)
 
     if same_name and same_phones and not same_source:
+        if not identity_a.address or not identity_b.address:
+            return (
+                "mesmo nome e telefone, fonte diferente/ausente e "
+                "endereço ausente (possível filial)"
+            )
         return "mesmo nome e telefone, fonte diferente ou ausente"
     if same_name and both_cities:
         return "mesmo nome na mesma cidade (possível filial ou duplicata)"

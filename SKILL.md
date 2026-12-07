@@ -4,7 +4,7 @@ description: Find clinics, medical offices, hospitals, UBS and laboratories in a
 license: MIT
 compatibility: Claude Code, OpenCode and other Agent Skills clients. Requires Python 3.9+ and at least one research tool (web search, web fetch, browser MCP or Playwright).
 metadata:
-  version: 2.0.1
+  version: 2.0.2
   author: evfernandes-dev
 ---
 
@@ -246,7 +246,10 @@ The merge preserves the existing visible delimiter, header and column order,
 and never adds visible columns. If mapping fails, show the headers and use
 `--map campo="Coluna Existente"` (repeatable). Use `--force` only after explicit
 authorization; the script creates `.bak` copies first. Use `--suspects
-suspeitos.csv` to record branch doubts without adding a duplicate.
+suspeitos.csv` to record branch doubts without adding a duplicate; the suspects
+file contains the complete master record plus `motivo` and `tipo_suspeita`.
+If an old row has no address and the same name/phone, merge keeps it out of both
+visible and master; known different addresses remain separate branches.
 
 **Update empty fields.** To enrich an existing master without overwriting:
 
@@ -320,7 +323,8 @@ python "<skill_dir>/scripts/import_xlsx.py" \
   --master "planilha_importada_master.csv"
 ```
 
-The import keeps the full URL behind each link, reads green phone cells as
+The import keeps the full URL behind each link, including cells written as
+`=HYPERLINK("https://...","domain")`, reads green phone cells as
 `whatsapp_confirmado = sim` with `whatsapp_evidencia`, and never sends a
 message.
 

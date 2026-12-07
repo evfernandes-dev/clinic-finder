@@ -4,6 +4,16 @@ Todas as mudanças relevantes deste projeto são registradas aqui. O formato seg
 o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa
 versionamento semântico.
 
+## [2.0.2] - 2026-12-07
+
+### Corrigido
+
+- Linha antiga sem endereço, mesmo nome e telefone, não é duplicada no merge
+  visível nem no mestre; o registro completo vai para o arquivo de suspeitos.
+  Filiais com endereços conhecidos diferentes continuam preservadas.
+- Importação XLSX reconhece `=HYPERLINK("https://...","domínio")` e recupera a
+  URL completa, inclusive com o telefone verde.
+
 ## [2.0.1] - 2026-12-07
 
 ### Corrigido

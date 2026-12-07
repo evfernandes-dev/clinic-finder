@@ -1,23 +1,57 @@
 # Formato CSV
 
-## Colunas padrão
+## Modelo final (7 colunas)
 
 | Coluna | Conteúdo | Exemplo |
 | --- | --- | --- |
-| `nome_clinica` | Nome público do estabelecimento | Clínica São João |
-| `especialidade` | Especialidade(s) publicada(s) | Clínica médica |
-| `endereco` | Logradouro e número | Rua das Flores, 123 |
-| `bairro` | Bairro | Boa Viagem |
-| `cidade` | Cidade | Recife |
-| `estado` | Estado, província ou UF | PE |
-| `pais` | País | Brasil |
+| `clinica` | Nome público do estabelecimento | Clínica São João |
 | `telefone` | Telefone fixo ou geral | (81) 3333-4444 |
-| `whatsapp` | WhatsApp somente quando publicado | (81) 99999-8888 |
+| `whatsapp_confirmado` | `sim`, `nao`, `nao_verificado` ou vazio | sim |
 | `email` | E-mail público | contato@exemplo.com |
-| `site` | Site próprio da clínica | https://exemplo.com |
-| `url_fonte` | Página pública de onde o registro foi extraído | https://diretorio.exemplo/clinica |
+| `fonte` | URL exata da página pública consultada | https://diretorio.exemplo/clinica |
+| `instagram` | URL do perfil público no Instagram | https://instagram.com/clinica |
+| `linkedin` | URL do perfil público no LinkedIn | https://linkedin.com/company/clinica |
 
-Campos ausentes ficam vazios. Nunca preencha por inferência. `url_fonte` deve ser a URL exata da fonte consultada.
+Campos ausentes ficam vazios. Nunca preencha por inferência. `fonte` deve ser a
+URL exata da fonte consultada, não a página inicial do diretório. `instagram` e
+`linkedin` só entram quando o perfil público é exibido na fonte.
+
+Esse é o formato padrão de `create` e `filter`. O comando `merge` preserva o
+cabeçalho do CSV existente; se ele já tiver o modelo compacto, a saída continua
+no modelo compacto.
+
+## WhatsApp confirmado
+
+`whatsapp_confirmado` não é uma verificação de conta no WhatsApp. É a evidência
+publicada na fonte:
+
+- `sim`: a página diz "WhatsApp" ou oferece link `wa.me`/`api.whatsapp.com` para
+  o número.
+- `nao`: a página apresenta o número apenas como telefone ou diz que não é
+  WhatsApp.
+- `nao_verificado`: existe telefone, mas não há evidência de WhatsApp.
+- vazio: não há telefone.
+
+Nunca faça login no WhatsApp, envie mensagem, ligue ou use API de terceiros para
+"provar" que o número existe. O CSV não guarda cor de célula; para o verde,
+exporte o XLSX com `scripts/export_xlsx.py` (openpyxl opcional) ou use
+formatação condicional no Excel para `whatsapp_confirmado = "sim"`.
+
+## Campos internos do JSON
+
+O JSON de pesquisa pode incluir também os campos usados para filtro geográfico,
+deduplicação e o modo `--full`:
+
+`nome_clinica, especialidade, endereco, bairro, cidade, estado, pais,`
+`telefone, whatsapp, whatsapp_confirmado, email, site, url_fonte, instagram,`
+`linkedin`
+
+- `nome_clinica` é exportado como `clinica`.
+- `url_fonte` é exportado como `fonte`.
+- `endereco`, `bairro`, `cidade`, `estado` e `pais` são usados pelo comando
+  `filter` e pela deduplicação; não aparecem no modelo compacto.
+- `--full` exporta todas as 15 colunas internas, com os nomes internos
+  (`nome_clinica`, `url_fonte` etc.).
 
 ## Codificação e dialeto
 
@@ -31,7 +65,7 @@ Campos ausentes ficam vazios. Nunca preencha por inferência. `url_fonte` deve s
 
 O mapeamento ignora maiúsculas, acentos e pontuação. Exemplos:
 
-- `nome_clinica`: nome, nome da clínica, clínica, estabelecimento, name, clinic
+- `nome_clinica` (exportado como `clinica`): nome, nome da clínica, clínica, estabelecimento, name, clinic
 - `especialidade`: especialidade, especialidades, specialty, area
 - `endereco`: endereço, address, logradouro, endereco completo
 - `bairro`: bairro, neighborhood, district
@@ -42,7 +76,11 @@ O mapeamento ignora maiúsculas, acentos e pontuação. Exemplos:
 - `whatsapp`: whatsapp, whats
 - `email`: email, e-mail, correio eletrônico
 - `site`: site, website, homepage, url do site
-- `url_fonte`: fonte, source, url_fonte, link da fonte
+- `url_fonte` (exportado como `fonte`): fonte, source, url_fonte, link da fonte
+- `instagram`: instagram, insta, instagram_url, perfil_instagram
+- `linkedin`: linkedin, linked_in, linkedin_url, perfil_linkedin
+- `whatsapp_confirmado`: whatsapp_confirmado, whatsapp_verificado,
+  whatsapp_status, status_whatsapp, confirmacao_whatsapp
 
 ## Deduplicação
 
@@ -62,11 +100,27 @@ Filiais/unidades com o mesmo nome e endereços diferentes são preservadas. Caso
 
 Telefones são normalizados para dígitos; prefixo de país 55 e zero de tronco são removidos. Sites ignoram esquema, `www`, barra final e query string. Endereços ignoram acentos, pontuação, CEP e abreviações comuns (`r.`, `av.`, `al.`).
 
+Quando o CSV de saída usa o modelo compacto, endereço e cidade não estão no
+arquivo. Nesse caso, deduplique o JSON antes de exportar (o `create` faz isso) ou
+aceite que a deduplicação de um CSV existente use apenas nome, telefone e site.
+
 ## Modos dos scripts
 
 ```bash
-# Novo CSV a partir de JSON (lista de objetos)
+# Novo CSV no modelo compacto
 python scripts/process_csv.py create --input records.json --output clinicas_recife.csv
+
+# Novo CSV com todas as colunas internas
+python scripts/process_csv.py create --input records.json --output clinicas_recife_full.csv --full
+
+# Separar por localização (saídas no modelo compacto)
+python scripts/process_csv.py filter \
+  --input records.json \
+  --location "Boa Viagem, Recife, PE, Brasil" \
+  --output-dir .
+
+# Validar antes de entregar
+python scripts/process_csv.py validate --input clinicas_recife.csv
 
 # Inspecionar um CSV existente
 python scripts/process_csv.py inspect --input clinicas_existentes.csv
@@ -75,7 +129,11 @@ python scripts/process_csv.py inspect --input clinicas_existentes.csv
 python scripts/process_csv.py merge --input records.json --into clinicas_existentes.csv
 
 # Mapeamento manual quando o cabeçalho não é reconhecido
-python scripts/process_csv.py merge --input records.json --into existente.csv --map nome_clinica="Nome Fantasia" --map cidade="Município"
+python scripts/process_csv.py merge --input records.json --into existente.csv \
+  --map clinica="Nome Fantasia" --map cidade="Município"
+
+# Gerar XLSX com as linhas de WhatsApp confirmado em verde
+python scripts/export_xlsx.py --input clinicas.csv --output clinicas.xlsx
 
 # Deduplicar um CSV mantendo todas as colunas originais
 python scripts/deduplicate.py --input clinicas.csv --report suspeitos.csv
@@ -84,4 +142,15 @@ python scripts/deduplicate.py --input clinicas.csv --report suspeitos.csv
 python scripts/process_csv.py merge --input records.json --into existente.csv --dry-run
 ```
 
-`--force` só deve ser usado após autorização explícita do usuário; antes de sobrescrever, o script cria um backup `.bak`.
+`--force` só deve ser usado após autorização explícita do usuário; antes de
+sobrescrever, o script cria um backup `.bak`.
+
+O `filter` grava somente os conjuntos não vazios:
+
+- `clinicas_<local>_confirmados.csv`
+- `clinicas_<local>_fora_da_regiao.csv`
+- `clinicas_<local>_nao_verificados.csv`
+
+O `validate` retorna código `0` quando não há erros, `3` quando há erros (ou
+avisos com `--strict`) e `2` para erro de uso/arquivo. O relatório opcional
+(`--report`) lista índice, severidade, campo e mensagem.

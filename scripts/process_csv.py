@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Create a clinic CSV or merge new clinics into an existing CSV.
+"""Create a clinic CSV, split it by location, validate it or merge new rows.
 
-Standard columns:
+Default CSV columns:
+clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin
+
+Internal fields (JSON):
 nome_clinica, especialidade, endereco, bairro, cidade, estado, pais,
-telefone, whatsapp, email, site, url_fonte
+telefone, whatsapp, email, site, url_fonte, instagram, linkedin,
+whatsapp_confirmado
 
 The scripts only manipulate CSV/JSON files. Research is performed by the agent.
 """
@@ -16,14 +20,19 @@ import sys
 from pathlib import Path
 
 from deduplicate import (
+    DEFAULT_COLUMNS,
+    OUTPUT_FIELD_MAP,
     STANDARD_COLUMNS,
     ClinicFinderError,
     ColumnMappingError,
     backup_file,
+    build_output_row,
     clean_value,
     deduplicate_records,
+    header_key,
     map_headers,
     map_record_to_standard,
+    output_headers,
     read_csv_file,
     record_from_row,
     sample_items,
@@ -31,6 +40,33 @@ from deduplicate import (
     write_csv_file,
     write_duplicate_report,
 )
+from locate import (
+    CONFIRMED,
+    OUTSIDE,
+    UNVERIFIED,
+    LocationSpec,
+    default_prefix,
+    parse_location,
+    split_records,
+)
+from validation import validate_records, write_issues_report
+
+BUCKET_SUFFIXES = {
+    CONFIRMED: "confirmados",
+    OUTSIDE: "fora_da_regiao",
+    UNVERIFIED: "nao_verificados",
+}
+
+FILTER_REPORT_HEADERS = [
+    "classificacao",
+    "nome_clinica",
+    "motivo",
+    "cidade",
+    "estado",
+    "pais",
+    "endereco",
+    "url_fonte",
+]
 
 
 def _extract_json_records(data) -> list:
@@ -41,7 +77,9 @@ def _extract_json_records(data) -> list:
             value = data.get(key)
             if isinstance(value, list):
                 return value
-        if any(key in data for key in STANDARD_COLUMNS):
+        if any(key in data for key in STANDARD_COLUMNS) or any(
+            key in data for key in ("clinica", "fonte")
+        ):
             return [data]
     raise ClinicFinderError(
         "O JSON deve ser uma lista de registros ou um objeto com a chave 'records'."
@@ -93,7 +131,8 @@ def read_records_input(input_path) -> tuple:
             )
         if csv_file.ragged_rows:
             warnings.append(
-                f"{csv_file.ragged_rows} linha(s) com número de colunas diferente do cabeçalho."
+                f"{csv_file.ragged_rows} linha(s) com número de colunas "
+                "diferente do cabeçalho."
             )
     else:
         raise ClinicFinderError(
@@ -135,11 +174,13 @@ def create_csv(
     force: bool = False,
     dry_run: bool = False,
     report_path=None,
+    full: bool = False,
 ) -> dict:
     records, warnings = read_records_input(input_path)
     warnings.extend(_quality_warnings(records))
     outcome = deduplicate_records(records)
     output_path = Path(output_path)
+    headers = output_headers(full)
     backup = None
 
     if not dry_run:
@@ -152,10 +193,9 @@ def create_csv(
                 )
             backup = backup_file(output_path)
         rows = [
-            [record.get(column, "") for column in STANDARD_COLUMNS]
-            for record in outcome.unique
+            build_output_row(record, headers) for record in outcome.unique
         ]
-        write_csv_file(output_path, STANDARD_COLUMNS, rows)
+        write_csv_file(output_path, headers, rows)
         if report_path:
             write_duplicate_report(
                 Path(report_path),
@@ -172,7 +212,8 @@ def create_csv(
         "records_written": len(outcome.unique),
         "exact_duplicates_removed": len(outcome.exact_duplicates),
         "suspected_duplicates_kept": len(outcome.suspected_duplicates),
-        "columns": STANDARD_COLUMNS,
+        "columns": headers,
+        "full_schema": full,
         "delimiter": ",",
         "encoding": "utf-8-sig",
         "warnings": warnings,
@@ -214,7 +255,8 @@ def merge_csv(
         )
     if existing.ragged_rows:
         warnings.append(
-            f"{existing.ragged_rows} linha(s) com número de colunas diferente do cabeçalho."
+            f"{existing.ragged_rows} linha(s) com número de colunas "
+            "diferente do cabeçalho."
         )
 
     existing_standard = [
@@ -338,6 +380,181 @@ def merge_csv(
     }
 
 
+def _record_label(record: dict) -> str:
+    return clean_value(record.get("nome_clinica", "")) or "(sem nome)"
+
+
+def _filter_samples(details, bucket: str, limit: int = 20) -> list:
+    samples = []
+    for item in details:
+        if item.bucket != bucket:
+            continue
+        record = item.record
+        samples.append(
+            {
+                "nome_clinica": _record_label(record),
+                "motivo": item.reason,
+                "cidade": clean_value(record.get("cidade", "")),
+                "estado": clean_value(record.get("estado", "")),
+                "pais": clean_value(record.get("pais", "")),
+            }
+        )
+        if len(samples) >= limit:
+            break
+    return samples
+
+
+def filter_csv(
+    input_path,
+    spec: LocationSpec,
+    *,
+    output_dir=".",
+    prefix=None,
+    force: bool = False,
+    dry_run: bool = False,
+    report_path=None,
+    full: bool = False,
+) -> dict:
+    if not spec.has_target:
+        raise ClinicFinderError(
+            "Informe a localização: --location, --city, --state, --country "
+            "ou --neighborhood."
+        )
+    records, warnings = read_records_input(input_path)
+    if not records:
+        warnings.append("O arquivo de entrada não contém registros.")
+
+    outcome = split_records(records, spec)
+    prefix = prefix or default_prefix(spec)
+    output_dir = Path(output_dir)
+    targets = {
+        bucket: output_dir / f"{prefix}_{suffix}.csv"
+        for bucket, suffix in BUCKET_SUFFIXES.items()
+    }
+    existing = [str(path) for path in targets.values() if path.exists()]
+    if existing and not force:
+        message = (
+            "Arquivo(s) de saída já existe(m): "
+            + "; ".join(existing)
+            + ". Use outro --output-dir/--prefix ou --force após "
+            "autorização explícita."
+        )
+        if dry_run:
+            warnings.append("Pré-visualização: " + message)
+        else:
+            raise ClinicFinderError(message)
+
+    buckets = {
+        CONFIRMED: outcome.confirmed,
+        OUTSIDE: outcome.outside,
+        UNVERIFIED: outcome.unverified,
+    }
+    headers = output_headers(full)
+    outputs = {suffix: None for suffix in BUCKET_SUFFIXES.values()}
+    if not dry_run:
+        for bucket, path in targets.items():
+            bucket_records = buckets[bucket]
+            if not bucket_records:
+                continue
+            rows = [
+                build_output_row(record, headers)
+                for record in bucket_records
+            ]
+            write_csv_file(path, headers, rows)
+            outputs[BUCKET_SUFFIXES[bucket]] = str(path)
+
+    report = None
+    if report_path:
+        if dry_run:
+            warnings.append("Pré-visualização: o relatório não foi gravado.")
+        else:
+            rows = [
+                [
+                    item.bucket,
+                    _record_label(item.record),
+                    item.reason,
+                    clean_value(item.record.get("cidade", "")),
+                    clean_value(item.record.get("estado", "")),
+                    clean_value(item.record.get("pais", "")),
+                    clean_value(item.record.get("endereco", "")),
+                    clean_value(item.record.get("url_fonte", "")),
+                ]
+                for item in outcome.details
+            ]
+            write_csv_file(Path(report_path), FILTER_REPORT_HEADERS, rows)
+            report = str(report_path)
+
+    return {
+        "ok": True,
+        "mode": "filter",
+        "input": str(input_path),
+        "columns": headers,
+        "full_schema": full,
+        "location": spec.as_dict(),
+        "location_label": spec.describe(),
+        "records_received": len(records),
+        "confirmed": len(outcome.confirmed),
+        "outside_area": len(outcome.outside),
+        "unverified": len(outcome.unverified),
+        "prefix": prefix,
+        "outputs": outputs,
+        "report": report,
+        "warnings": warnings,
+        "outside_samples": _filter_samples(outcome.details, OUTSIDE),
+        "unverified_samples": _filter_samples(outcome.details, UNVERIFIED),
+        "dry_run": dry_run,
+    }
+
+
+def _is_compact_csv(path) -> bool:
+    path = Path(path)
+    if path.suffix.lower() not in (".csv", ".tsv"):
+        return False
+    try:
+        csv_file = read_csv_file(path)
+    except ClinicFinderError:
+        return False
+    keys = {header_key(header) for header in csv_file.headers}
+    return (
+        "clinica" in keys
+        and "whatsapp_confirmado" in keys
+        and "endereco" not in keys
+        and "cidade" not in keys
+    )
+
+
+def validate_input(
+    input_path, *, strict: bool = False, report_path=None
+) -> dict:
+    records, warnings = read_records_input(input_path)
+    compact = _is_compact_csv(input_path)
+    result = validate_records(records, compact=compact)
+    if report_path:
+        write_issues_report(Path(report_path), result["issues"])
+    valid = result["errors"] == 0 and (
+        not strict or result["warnings"] == 0
+    )
+    return {
+        "ok": result["errors"] == 0,
+        "valid": valid,
+        "mode": "validate",
+        "input": str(input_path),
+        "records": result["records"],
+        "compact": compact,
+        "strict": strict,
+        "error_count": result["errors"],
+        "warning_count": result["warnings"],
+        "info_count": result["info"],
+        "exact_duplicates": result["exact_duplicates"],
+        "completeness_score": result["completeness_score"],
+        "field_completeness": result["field_completeness"],
+        "report": str(report_path) if report_path else None,
+        "warnings": warnings,
+        "issues": result["issues"][:200],
+        "issues_truncated": len(result["issues"]) > 200,
+    }
+
+
 def inspect_csv(input_path) -> dict:
     path = Path(input_path)
     csv_file = read_csv_file(path)
@@ -356,6 +573,12 @@ def inspect_csv(input_path) -> dict:
         "ragged_rows": csv_file.ragged_rows,
         "detected_mapping": mapping,
         "unmapped_headers": unmapped,
+        "default_columns": DEFAULT_COLUMNS,
+        "missing_default_columns": [
+            header
+            for header in DEFAULT_COLUMNS
+            if OUTPUT_FIELD_MAP.get(header, header) not in mapping
+        ],
         "missing_standard_columns": [
             field for field in STANDARD_COLUMNS if field not in mapping
         ],
@@ -363,7 +586,9 @@ def inspect_csv(input_path) -> dict:
 
 
 def parse_column_maps(values) -> dict:
+    field_aliases = {"clinica": "nome_clinica", "fonte": "url_fonte"}
     overrides = {}
+    used_headers = set()
     for value in values or []:
         if "=" not in value:
             raise ClinicFinderError(
@@ -372,6 +597,7 @@ def parse_column_maps(values) -> dict:
         field, header = value.split("=", 1)
         field = field.strip()
         header = header.strip()
+        field = field_aliases.get(field, field)
         if field not in STANDARD_COLUMNS:
             raise ClinicFinderError(
                 f"Campo padrão desconhecido em --map: {field}"
@@ -380,35 +606,117 @@ def parse_column_maps(values) -> dict:
             raise ClinicFinderError(
                 f"Coluna vazia informada em --map para o campo {field}."
             )
+        normalized_header = header_key(header)
+        if normalized_header in used_headers:
+            raise ClinicFinderError(
+                f"A coluna '{header}' já foi mapeada para outro campo."
+            )
+        used_headers.add(normalized_header)
         overrides[field] = header
     return overrides
 
 
+def build_location_spec(args) -> LocationSpec:
+    parsed = parse_location(getattr(args, "location", "") or "")
+    candidate = LocationSpec(
+        neighborhood=args.neighborhood or parsed.neighborhood,
+        city=args.city or parsed.city,
+        state=args.state or parsed.state,
+        country=args.country or parsed.country,
+    )
+    if not candidate.has_target:
+        raise ClinicFinderError(
+            "Informe a localização com --location ou com --city/--state/"
+            "--country/--neighborhood."
+        )
+    return candidate
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Create a clinic CSV or merge clinics into an existing CSV."
+        description="Create, filter, validate or merge a clinic CSV."
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     create = subparsers.add_parser(
         "create", help="Create a new standard CSV from JSON/JSONL/CSV."
     )
-    create.add_argument("--input", required=True, help="JSON, JSONL or CSV de origem")
+    create.add_argument(
+        "--input", required=True, help="JSON, JSONL or CSV de origem"
+    )
     create.add_argument("--output", required=True, help="CSV de saída")
     create.add_argument("--report", help="CSV opcional com duplicatas")
+    create.add_argument(
+        "--full",
+        action="store_true",
+        help="Exporta todas as colunas internas, não só o modelo de 6 colunas",
+    )
     create.add_argument(
         "--force",
         action="store_true",
         help="Permite sobrescrever a saída (cria backup .bak)",
     )
-    create.add_argument("--dry-run", action="store_true", help="Não grava arquivos")
+    create.add_argument(
+        "--dry-run", action="store_true", help="Não grava arquivos"
+    )
+
+    filter_cmd = subparsers.add_parser(
+        "filter",
+        help="Split records into confirmed / outside / unverified by location.",
+    )
+    filter_cmd.add_argument(
+        "--input", required=True, help="JSON, JSONL ou CSV com registros"
+    )
+    filter_cmd.add_argument(
+        "--location",
+        help='Localização livre, ex.: "Boa Viagem, Recife, PE, Brasil"',
+    )
+    filter_cmd.add_argument(
+        "--city", "--cidade", dest="city", help="Cidade"
+    )
+    filter_cmd.add_argument(
+        "--state", "--estado", "--uf", dest="state", help="Estado ou UF"
+    )
+    filter_cmd.add_argument(
+        "--country", "--pais", dest="country", help="País"
+    )
+    filter_cmd.add_argument(
+        "--neighborhood", "--bairro", dest="neighborhood", help="Bairro"
+    )
+    filter_cmd.add_argument(
+        "--output-dir", default=".", help="Diretório dos CSVs de saída"
+    )
+    filter_cmd.add_argument(
+        "--prefix",
+        help="Prefixo dos arquivos (padrão: clinicas_<local>)",
+    )
+    filter_cmd.add_argument(
+        "--report", help="CSV opcional com a classificação de cada registro"
+    )
+    filter_cmd.add_argument(
+        "--full",
+        action="store_true",
+        help="Exporta todas as colunas internas, não só o modelo de 6 colunas",
+    )
+    filter_cmd.add_argument(
+        "--force",
+        action="store_true",
+        help="Permite sobrescrever os arquivos de saída",
+    )
+    filter_cmd.add_argument(
+        "--dry-run", action="store_true", help="Não grava arquivos"
+    )
 
     merge = subparsers.add_parser(
         "merge", help="Append only new records to an existing CSV."
     )
-    merge.add_argument("--input", required=True, help="JSON, JSONL or CSV com novos registros")
+    merge.add_argument(
+        "--input", required=True, help="JSON, JSONL ou CSV com novos registros"
+    )
     merge.add_argument("--into", required=True, help="CSV existente")
-    merge.add_argument("--output", help="CSV de saída (padrão: *_atualizado.csv)")
+    merge.add_argument(
+        "--output", help="CSV de saída (padrão: *_atualizado.csv)"
+    )
     merge.add_argument(
         "--force",
         action="store_true",
@@ -424,10 +732,27 @@ def build_parser() -> argparse.ArgumentParser:
         dest="column_maps",
         action="append",
         default=[],
-        help='Mapeamento manual, ex.: --map nome_clinica="Nome Fantasia"',
+        help='Mapeamento manual, ex.: --map clinica="Nome Fantasia"',
     )
     merge.add_argument("--report", help="CSV opcional com duplicatas")
-    merge.add_argument("--dry-run", action="store_true", help="Não grava arquivos")
+    merge.add_argument(
+        "--dry-run", action="store_true", help="Não grava arquivos"
+    )
+
+    validate = subparsers.add_parser(
+        "validate", help="Check record quality and exit 3 when invalid."
+    )
+    validate.add_argument(
+        "--input", required=True, help="JSON, JSONL ou CSV a validar"
+    )
+    validate.add_argument(
+        "--strict",
+        action="store_true",
+        help="Falha também quando há avisos",
+    )
+    validate.add_argument(
+        "--report", help="CSV opcional com a lista de problemas"
+    )
 
     inspect = subparsers.add_parser(
         "inspect", help="Show headers, delimiter, encoding and detected mapping."
@@ -438,6 +763,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    exit_code = 0
     try:
         if args.command == "create":
             summary = create_csv(
@@ -446,6 +772,7 @@ def main(argv=None) -> int:
                 force=args.force,
                 dry_run=args.dry_run,
                 report_path=args.report,
+                full=args.full,
             )
         elif args.command == "merge":
             summary = merge_csv(
@@ -458,6 +785,25 @@ def main(argv=None) -> int:
                 dry_run=args.dry_run,
                 report_path=args.report,
             )
+        elif args.command == "filter":
+            summary = filter_csv(
+                args.input,
+                build_location_spec(args),
+                output_dir=args.output_dir,
+                prefix=args.prefix,
+                force=args.force,
+                dry_run=args.dry_run,
+                report_path=args.report,
+                full=args.full,
+            )
+        elif args.command == "validate":
+            summary = validate_input(
+                args.input,
+                strict=args.strict,
+                report_path=args.report,
+            )
+            if not summary["valid"]:
+                exit_code = 3
         elif args.command == "inspect":
             summary = inspect_csv(args.input)
         else:
@@ -472,7 +818,7 @@ def main(argv=None) -> int:
         )
         return 2
     print(json.dumps(summary, ensure_ascii=True, indent=2))
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":

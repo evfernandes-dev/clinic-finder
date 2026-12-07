@@ -1,142 +1,285 @@
 ---
 name: clinic-finder
-description: Find clinics and medical offices in a location the user specifies and export public business data to CSV. Use when the user asks to find clinics in a city, neighborhood, state, or country, create a clinic list CSV, or add new clinics to an existing clinic CSV, including location filtering, deduplication, and Excel-compatible UTF-8 output.
+description: Find clinics, medical offices and dental practices in a location the user names and export verified public business data to an Excel-ready CSV. Use when the user asks to find clinics in a city, neighborhood, state or country ("encontre clínicas em Recife", "buscar dentistas em Boa Viagem", "lista de consultórios em Lisboa"), create a clinic list CSV, or add new clinics to an existing clinic CSV, including geographic filtering, deduplication and validation.
 license: MIT
-compatibility: Claude Code, OpenCode, and other Agent Skills-compatible clients. Requires Python 3.9+ and at least one research tool (web search, web fetch, browser MCP, or Playwright).
+compatibility: Claude Code, OpenCode and other Agent Skills clients. Requires Python 3.9+ and at least one research tool (web search, web fetch, browser MCP or Playwright).
+metadata:
+  version: 1.2.0
+  author: evfernandes-dev
 ---
 
 # Clinic Finder
 
-Find public information about clinics in the location the user names, then create or update a CSV. Never hardcode a location. If the user did not state one, ask before searching.
+Find public information about clinics in the location the user names, then
+produce a clean CSV. The location is never hardcoded: if the user did not state
+one, ask before searching. Reply in the user's language.
 
-## 1. Confirm the request
+This skill only handles **public business data**. It does not collect patient
+data, reviews, personal names, appointments or health information.
 
-Extract from the user message:
+## Non-negotiables
+
+- Public business information only. No patient data, no reviews, no personal
+  names.
+- Never invent a name, address, phone, WhatsApp, email, specialty or source URL.
+  Empty is a valid answer.
+- Never log in, submit forms, call, message, or bypass CAPTCHA, paywalls or
+  anti-bot protection.
+- Never overwrite a CSV without explicit authorization.
+- Every exported row keeps the URL of the public page it came from in
+  `fonte` (internal field: `url_fonte`).
+- `whatsapp_confirmado` only says `sim` when the public page explicitly labels
+  the number as WhatsApp or links to `wa.me`/`api.whatsapp.com`. That is source
+  confirmation, not an account-ownership check. Never log in to WhatsApp, send
+  messages or call a third-party verification API to prove it.
+- Do not install packages, browsers or MCP servers without authorization.
+
+## Workflow
+
+### 1. Confirm the request
+
+Extract:
 
 - Location: neighborhood, city, state/region, country.
 - Optional existing CSV path.
-- Optional specialty, quantity limit, or extra fields.
+- Optional specialty, quantity limit or extra fields.
+- Output language of the conversation.
 
-If the location is missing or ambiguous ("centro", "aqui", "perto"), ask. Do not start an unfiltered search. Reply in the user's language.
+If the location is missing or ambiguous ("aqui", "perto", "centro"), ask once
+and do not search yet. If the user says "clínicas em Pernambuco", the state is
+the location; do not narrow it to the capital without saying so.
 
-## 2. Check available tools (every run)
+### 2. Detect available tools (every run)
 
-Detect what the current agent actually provides:
+Check what the current agent actually provides:
 
 - Built-in web search and web fetch.
-- Browser MCP tools (for example Playwright MCP: navigate, snapshot, click, evaluate).
+- Browser MCP tools (for example Playwright MCP: navigate, snapshot, click).
 - Local Playwright via terminal, only if already installed and authorized.
-- Public directories and official clinic websites reachable through those tools.
+- Public directories and official clinic sites reachable through those tools.
 
-Never claim or use tools that are not available. Never install packages, browsers, or MCP servers without explicit user authorization. If no research tool is available, stop and tell the user what to enable.
+Never claim a tool you do not have. If no research tool is available, stop and
+tell the user what to enable. Tool configuration is per agent: MCP configured
+in Claude Code is not available in OpenCode and vice versa. Detect on each run
+instead of asking the user to reconfigure what already works.
 
-Tool availability differs by agent and session. MCP and Playwright configuration are independent in Claude Code and OpenCode (see `README.md`); a tool configured in one agent is not available in the other. Detect tool availability on each run, but do not ask the user to reconfigure tools that are already available.
+Google Maps, Doctoralia and similar sites are optional sources. Use them only
+when a public page is reachable with an available tool. If a source blocks
+access, skip it and continue; do not try to work around the block.
 
-Google Maps, Doctoralia, and similar sites are optional sources: use them only when a public page is accessible through an available tool. Do not log in, submit forms, or bypass CAPTCHA, paywalls, or anti-bot blocks. If a source blocks access, skip it and continue with accessible sources.
+### 3. Research
 
-## 3. Research
+Follow `references/research-playbook.md` for query patterns, source hierarchy,
+country-specific registries and red flags. In short:
 
-Run several search variations, for example:
+1. Run several searches with different wording, for example
+   `clínica {local}`, `consultório médico {local}`,
+   `clínica odontológica {local}`, `{especialidade} {local}`,
+   `"endereço" clínica {local}`.
+2. Open the actual page; never trust only the search snippet.
+3. Confirm the establishment is in the requested location using its published
+   address, city, state and country.
+4. Copy only fields visible on public pages. Leave the rest empty.
+5. Keep the exact page URL in `url_fonte` (exported as `fonte`), not a search
+   URL or home page.
 
-- `clínica {location}`
-- `clínica médica {location}`
-- `consultório médico {location}`
-- `clínica odontológica {location}` (or the specialty the user asked for)
-- `{specialty} {location}`
-- `"endereço" clínica {location}`
+Aim for breadth first, then verification. Ten verified clinics are worth more
+than fifty unverified names.
 
-For each candidate:
+### 4. Write the records file
 
-1. Open the source page (directory listing, official site, or public map listing).
-2. Confirm the establishment is in the requested location by reading its address, city, state, and country.
-3. Extract only fields visible on public pages.
-4. Keep the exact source URL in `url_fonte`.
-5. Leave fields empty when not found. Never infer a phone, WhatsApp, email, specialty, or address.
+Create `clinic-finder-tmp/records.json` as a JSON array of objects with exactly
+these fields, using `""` when the value is unknown:
 
-Do not collect patient data, reviews, personal names, or any health information. Only business data.
+`nome_clinica, especialidade, endereco, bairro, cidade, estado, pais,`
+`telefone, whatsapp, whatsapp_confirmado, email, site, url_fonte, instagram,`
+`linkedin`
 
-## 4. Location filter
+The JSON uses the internal names above. The final CSV uses the compact model
+`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin`;
+`clinica` and `fonte` are the exported names of `nome_clinica` and `url_fonte`.
 
-The requested location is the primary criterion:
+Rules:
 
-- If a city is given, include only establishments confirmed in that city (and compatible state/country).
-- If a neighborhood is given, put confirmed neighborhood results in the main CSV. Same-city results in other neighborhoods are "outside the main area".
-- If only a state or country is given, include confirmed results in that state or country.
-- Never include a different city just because it appeared in the search.
+- One object per establishment.
+- Branches with different addresses are separate records.
+- `whatsapp` only when the page labels the number as WhatsApp.
+- `whatsapp_confirmado` values:
+  - `sim`: the page says "WhatsApp" or links to `wa.me`/`api.whatsapp.com`
+    for that number.
+  - `nao`: the page presents the number as a phone only or explicitly says it
+    is not WhatsApp.
+  - `nao_verificado`: there is a phone number but no WhatsApp evidence.
+  - Empty: there is no phone number.
+- `site` is the clinic's own site, not the directory page.
+- `url_fonte` is the page you read for that record.
+- `instagram` and `linkedin` are the public profile URLs, not search pages.
+- Do not add patient data or free-form notes.
 
-Write confirmed matches to the main CSV. Write nearby or out-of-area results to `*_fora_da_regiao.csv` using the same columns. If an address cannot be verified, do not silently put it in the main CSV; place it in `*_nao_verificados.csv` and mention it.
+If the user asked for a specialty, include a clinic only when the specialty is
+published. If it is probably a match but not published, leave `especialidade`
+empty and mention it in the summary; do not guess.
 
-## 5. Prepare records
-
-Use exactly these standard fields, with an empty string when unknown:
-
-`nome_clinica, especialidade, endereco, bairro, cidade, estado, pais, telefone, whatsapp, email, site, url_fonte`
-
-Write the records to a temporary JSON file (an array of objects) inside the current project or a temp directory, for example `clinic-finder-tmp/records.json`. Do not create files beyond the requested CSV and temporary working files.
-
-## 6. Export
-
-Resolve `scripts/` relative to this SKILL.md.
-
-### Mode A - new CSV (no existing file indicated)
-
-```bash
-python "<skill_dir>/scripts/process_csv.py" create --input clinic-finder-tmp/records.json --output "clinicas_<local>.csv"
-```
-
-The script deduplicates the batch, writes UTF-8 with BOM and the standard 12-column header, and prints a JSON summary. Use a lowercase ASCII slug for the file name when possible (for example `clinicas_recife.csv`).
-
-### Mode B - add to an existing CSV
-
-1. Inspect the file first:
-
-```bash
-python "<skill_dir>/scripts/process_csv.py" inspect --input "<existing.csv>"
-```
-
-2. If the mapping is clear, merge:
+### 5. Split by location (required)
 
 ```bash
-python "<skill_dir>/scripts/process_csv.py" merge --input clinic-finder-tmp/records.json --into "<existing.csv>"
+python "<skill_dir>/scripts/process_csv.py" filter \
+  --input clinic-finder-tmp/records.json \
+  --location "Boa Viagem, Recife, PE, Brasil" \
+  --output-dir . \
+  --report clinic-finder-tmp/classificacao.csv
 ```
 
-This writes `<existing>_atualizado.csv` by default and preserves all old rows, their order, the headers, and the delimiter.
+`--location` accepts comma-separated levels, right to left: city; city, state;
+city, state, country; neighborhood, city, state, country. Explicit flags
+`--city`, `--state`, `--country` and `--neighborhood` override the parser and
+are safer for unusual formats.
 
-3. If the script reports that columns could not be mapped, show the headers to the user and ask how to map them. Then use `--map campo="Coluna Existente"` (repeatable). Do not modify a file based on a guess.
+The command writes only the non-empty sets:
 
-4. Only use `--force` to overwrite an existing file after explicit user authorization. The script creates a `.bak` backup first.
+- `clinicas_<local>_confirmados.csv` - records confirmed in the requested area.
+- `clinicas_<local>_fora_da_regiao.csv` - same city/country but another
+  neighborhood or city.
+- `clinicas_<local>_nao_verificados.csv` - the location cannot be confirmed
+  from public fields.
 
-Options: `--output` selects another path; `--add-missing-columns` appends standard columns the existing file lacks (use only when the user agrees); `--dry-run` previews without writing.
+The filtered CSVs use the compact model
+(`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin`).
+Add `--full` to keep all internal columns for debugging or location review.
 
-After running, report:
+Use `--prefix` to control the base name, `--dry-run` to preview and `--force`
+only when the user authorized overwriting. The script never guesses a location
+from the clinic name. Unknown location never goes into the confirmed file.
 
-- Output path.
-- Number of records written, added, and skipped as exact duplicates.
-- Suspected duplicates that were kept, with names and reason.
-- Any fields that could not be mapped.
-- Sources that were blocked or could not be verified.
+### 6. Validate before exporting
 
-## 7. Deduplication rules
+```bash
+python "<skill_dir>/scripts/process_csv.py" validate \
+  --input clinicas_boa_viagem_confirmados.csv \
+  --report clinic-finder-tmp/problemas.csv
+```
 
-`scripts/deduplicate.py` provides standalone deduplication. Exact duplicates are removed only with two matching signals, for example:
+Exit code `0` means no errors; `3` means errors (or warnings with `--strict`).
+Fix what the sources allow. Never invent a value to silence a warning. Report
+the remaining warnings by category instead of hiding them.
 
-- same normalized name + same address
-- same normalized name + same phone
-- same phone + same address
-- same clinic site + same address
+### 7. Export
 
-Branches with the same name but different addresses are preserved. When similarity is uncertain (same name and city with different addresses, same phone with different addresses, very similar names), keep both and flag them in the summary or `--report`.
+**New CSV.** Either keep the confirmed file or give it the name the user asked
+for:
 
-## 8. Safety rules
+```bash
+python "<skill_dir>/scripts/process_csv.py" create \
+  --input clinicas_boa_viagem_confirmados.csv \
+  --output "clinicas_recife.csv"
+```
 
-- Public business information only. No patient data.
-- No form submissions, appointments, calls, messages, or logins.
-- No CAPTCHA, authentication, or rate-limit bypass.
+The `create` command writes the compact model
+`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin`.
+Add `--full` only when the user explicitly wants the internal columns
+(specialty, address, city, state, country, site, WhatsApp). The `merge` command
+preserves whatever columns the existing CSV already has.
+
+**Existing CSV.** Inspect first, then merge only new records:
+
+```bash
+python "<skill_dir>/scripts/process_csv.py" inspect --input "clinicas.csv"
+python "<skill_dir>/scripts/process_csv.py" merge \
+  --input clinicas_boa_viagem_confirmados.csv \
+  --into "clinicas.csv"
+```
+
+The merge writes `<arquivo>_atualizado.csv`, preserves the existing delimiter,
+header, column order and old rows, and leaves the original untouched. If
+mapping fails, show the headers to the user and ask how to map them, then use
+`--map campo="Coluna Existente"` (repeatable). Use `--force` only after explicit
+authorization; the script creates a `.bak` backup first.
+
+Standalone deduplication of an existing file:
+
+```bash
+python "<skill_dir>/scripts/deduplicate.py" --input "clinicas.csv" \
+  --report "suspeitos.csv"
+```
+
+### Optional green WhatsApp highlight
+
+CSV does not store cell color. If the user wants green phone cells for
+confirmed WhatsApp, export an XLSX after the CSV:
+
+```bash
+python "<skill_dir>/scripts/export_xlsx.py" \
+  --input "clinicas_recife.csv" \
+  --output "clinicas_recife.xlsx"
+```
+
+The exporter fills the phone and status cells green when
+`whatsapp_confirmado` is `sim`. It requires `openpyxl`, which is optional; ask
+the user before installing it. Without `openpyxl`, keep the CSV and use Excel
+conditional formatting on `whatsapp_confirmado = "sim"`.
+
+### 8. Report
+
+Answer with:
+
+- Output path(s) and the number of confirmed, outside-area and unverified
+  records.
+- Suspected duplicates that were kept, with the reason.
+- Fields that could not be mapped or were missing.
+- Sources that were blocked, required login or could not be verified.
+- Any record moved to `*_nao_verificados.csv` and why.
+- Reminder that the data is a snapshot of public pages and may change.
+
+Keep the summary short; put details in the files.
+
+## Location semantics
+
+| Request | Confirmed | Outside area | Unverified |
+| --- | --- | --- | --- |
+| City | city matches (field, city inside a longer field, or address segment) | another city | city absent and not found in the address |
+| Neighborhood | city matches **and** neighborhood matches in the field or address | neighborhood differs | neighborhood absent |
+| State/UF | state matches (UF, full name or address) | another state | state absent |
+| Country | country matches or is inferred from the state | another country | country absent |
+
+State matching understands Brazilian UFs and names (`PE` = Pernambuco) and US
+state codes. For other countries, write the full state/region name and use
+explicit flags. Contradictory data (city in one state, state field in another)
+goes to the outside-area file rather than the confirmed one.
+
+## Safety rules
+
+- No form submissions, appointments, calls, messages or logins.
+- No CAPTCHA, authentication or rate-limit bypass.
 - No `.env` access, no git commit/push, no changes to other projects.
-- Never overwrite a CSV without explicit authorization; prefer a new output file.
-- Never invent results, fields, tools, or source URLs.
-- Keep requests polite: limit pages and avoid repeated aggressive requests.
+- Prefer a new output file; never overwrite without explicit authorization.
+- Keep requests polite: limit pages, avoid repeating aggressive requests.
 
-## 9. Reference
+## Before you answer: QA gate
 
-See `references/csv-format.md` for column definitions, aliases, deduplication details, and CSV behavior.
+Do not deliver a CSV until all checks pass:
+
+- `validate` reports zero errors and you understand every warning.
+- Every row has `clinica` and `fonte` (internally `nome_clinica` and
+  `url_fonte`).
+- Every confirmed row's city/neighborhood is visible on its source page.
+- No phone, WhatsApp, email or specialty was inferred.
+- Every `whatsapp_confirmado` is `sim`, `nao`, `nao_verificado` or empty.
+  `sim` only appears when the source explicitly supports WhatsApp.
+- The CSV opens with the compact columns
+  (`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin`)
+  and UTF-8 BOM.
+- If green highlighting was requested, the `.xlsx` exists and confirmed rows
+  are green.
+- Counts in the summary match the files; no record was silently dropped.
+- An existing CSV is untouched and the output is a new file.
+
+## Reference
+
+- `references/csv-format.md` - columns, aliases, deduplication, filter and
+  validation details, exit codes.
+- `references/research-playbook.md` - sources, queries, verification and red
+  flags.
+- `references/troubleshooting.md` - script errors and how to recover.
+- `scripts/export_xlsx.py` - optional `.xlsx` with green confirmed WhatsApp
+  rows.
+- `README.md` - installation, examples and troubleshooting.

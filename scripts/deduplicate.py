@@ -11,11 +11,12 @@ import re
 import shutil
 import sys
 import unicodedata
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any
 from urllib.parse import urlsplit
 
 STANDARD_COLUMNS = [
@@ -31,14 +32,40 @@ STANDARD_COLUMNS = [
     "email",
     "site",
     "url_fonte",
+    "instagram",
+    "linkedin",
+    "whatsapp_confirmado",
 ]
+
+# Formato enxuto do CSV final. As demais colunas continuam disponíveis no
+# JSON para filtro geográfico e deduplicação.
+DEFAULT_COLUMNS = [
+    "clinica",
+    "telefone",
+    "whatsapp_confirmado",
+    "email",
+    "fonte",
+    "instagram",
+    "linkedin",
+]
+
+# Cabeçalho do CSV final -> campo interno usado no JSON e na deduplicação.
+OUTPUT_FIELD_MAP = {
+    "clinica": "nome_clinica",
+    "telefone": "telefone",
+    "whatsapp_confirmado": "whatsapp_confirmado",
+    "email": "email",
+    "fonte": "url_fonte",
+    "instagram": "instagram",
+    "linkedin": "linkedin",
+}
 
 FIELD_ALIASES = {
     "nome_clinica": [
+        "clinica",
         "nome_clinica",
         "nome_da_clinica",
         "nome",
-        "clinica",
         "nome_do_estabelecimento",
         "estabelecimento",
         "nome_fantasia",
@@ -96,10 +123,11 @@ FIELD_ALIASES = {
         "url_site",
         "site_url",
         "clinic_site",
+        "url_do_site",
     ],
     "url_fonte": [
-        "url_fonte",
         "fonte",
+        "url_fonte",
         "source",
         "source_url",
         "url_origem",
@@ -107,6 +135,29 @@ FIELD_ALIASES = {
         "link_fonte",
         "listing_url",
         "profile_url",
+    ],
+    "instagram": [
+        "instagram",
+        "insta",
+        "instagram_url",
+        "instagram_profile",
+        "perfil_instagram",
+        "ig",
+    ],
+    "linkedin": [
+        "linkedin",
+        "linked_in",
+        "linkedin_url",
+        "linkedin_profile",
+        "perfil_linkedin",
+    ],
+    "whatsapp_confirmado": [
+        "whatsapp_confirmado",
+        "whatsapp_verificado",
+        "whatsapp_status",
+        "status_whatsapp",
+        "confirmacao_whatsapp",
+        "whatsapp_confirmed",
     ],
 }
 
@@ -525,7 +576,13 @@ def read_csv_file(path: Path) -> CsvFile:
         raise CsvFormatError(f"CSV vazio: {path}")
     text, encoding, has_bom = _decode_bytes(raw)
     delimiter = _detect_delimiter(text)
-    newline = "\r\n" if "\r\n" in text[:4096] else "\n" if "\n" in text[:4096] else "\r\n"
+    window = text[:4096]
+    if "\r\n" in window:
+        newline = "\r\n"
+    elif "\n" in window:
+        newline = "\n"
+    else:
+        newline = "\r\n"
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
     rows = [row for row in reader]
     while rows and not any(clean_value(cell) for cell in rows[-1]):
@@ -591,12 +648,26 @@ def write_csv_file(
         )
         writer.writerow(header_list)
         for row in rows:
-            values = ["" if value is None else str(value) for value in list(row)[:width]]
+            values = [
+                "" if value is None else str(value)
+                for value in list(row)[:width]
+            ]
             values += [""] * (width - len(values))
             writer.writerow(values)
 
 
 def _heuristic_field(key: str) -> str:
+    if key.startswith(
+        (
+            "whatsapp_confirmado",
+            "whatsapp_verificado",
+            "whatsapp_status",
+            "status_whatsapp",
+            "confirmacao_whatsapp",
+            "whatsapp_confirmed",
+        )
+    ):
+        return "whatsapp_confirmado"
     if key.startswith("whats"):
         return "whatsapp"
     if key.startswith(("telefone", "fone", "phone", "tel")):
@@ -617,9 +688,13 @@ def _heuristic_field(key: str) -> str:
         return "pais"
     if key.startswith(("especialidade", "specialt")):
         return "especialidade"
-    if key.startswith(("fonte", "source", "url_fonte", "origem")):
+    if key.startswith(("instagram", "insta")):
+        return "instagram"
+    if key.startswith(("linkedin", "linked_in")):
+        return "linkedin"
+    if key.startswith(("fonte", "source", "url_fonte", "origem", "url_origem")):
         return "url_fonte"
-    if key.startswith(("nome", "name", "clinic")):
+    if key.startswith(("clinica", "clinic", "nome", "name")):
         return "nome_clinica"
     return ""
 
@@ -650,8 +725,14 @@ def map_headers(
             raise ColumnMappingError(
                 f"Coluna '{source_header}' não encontrada no CSV existente."
             )
-        mapping[field] = headers[matches[0]]
-        used.add(matches[0])
+        target_index = matches[0]
+        if target_index in used:
+            raise ColumnMappingError(
+                f"A coluna '{headers[target_index]}' já foi mapeada "
+                "para outro campo."
+            )
+        mapping[field] = headers[target_index]
+        used.add(target_index)
 
     for field in STANDARD_COLUMNS:
         if field in mapping:
@@ -690,7 +771,7 @@ def record_from_row(headers: Sequence[str], row: Sequence[Any], mapping: dict) -
 
 
 def map_record_to_standard(record: dict) -> dict:
-    keys = [str(key) for key in record.keys()]
+    keys = [str(key) for key in record]
     mapping, _ = map_headers(keys)
     key_to_field = {key: field for field, key in mapping.items()}
     standard = {field: "" for field in STANDARD_COLUMNS}
@@ -750,6 +831,19 @@ def resolve_output(
 
 def sample_items(items: Sequence[dict], limit: int = 50) -> list:
     return list(items[:limit])
+
+
+def output_headers(full: bool = False) -> list:
+    """Headers for the final CSV: compact model by default, full schema if asked."""
+    return list(STANDARD_COLUMNS if full else DEFAULT_COLUMNS)
+
+
+def build_output_row(record: dict, headers: Sequence[str]) -> list:
+    """Map internal record fields to the final CSV headers."""
+    return [
+        clean_value(record.get(OUTPUT_FIELD_MAP.get(header, header), ""))
+        for header in headers
+    ]
 
 
 def deduplicate_csv_file(

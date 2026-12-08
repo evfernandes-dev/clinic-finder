@@ -4,15 +4,17 @@ description: Find clinics, medical offices, hospitals, UBS and laboratories in a
 license: MIT
 compatibility: Claude Code, OpenCode and other Agent Skills clients. Requires Python 3.9+ and at least one research tool (web search, web fetch, browser MCP or Playwright).
 metadata:
-  version: 2.0.2
+  version: 2.1.0
   author: evfernandes-dev
 ---
 
 # Clinic Finder
 
-Find public information about clinics in the location the user names, then
-produce a clean CSV. The location is never hardcoded: if the user did not state
-one, ask before searching. Reply in the user's language.
+Find public information about clinics in the location the user names and run
+the whole pipeline in one pass: visible CSV, master CSV and styled XLSX, with
+WhatsApp checked from the sources and no confirmation questions. Reply in the
+user's language. The location is never hardcoded; ask once only if it is
+missing.
 
 This skill only handles **public business data**. It does not collect patient
 data, reviews, personal names, appointments or health information.
@@ -46,20 +48,16 @@ data, reviews, personal names, appointments or health information.
 
 ## Workflow
 
-### 1. Confirm the request
+### 1. Read the request (one-shot, do not ask)
 
-Extract:
-
-- Location: neighborhood, city, state/region, country.
-- Optional existing CSV and master paths.
-- Optional specialty and type (`clinica`, `consultorio`, `hospital`, `ubs`,
-  `laboratorio`, `nao_verificado`).
-- Optional quantity limit, multiple states or extra fields.
-- Output language of the conversation.
-
-If the location is missing or ambiguous ("aqui", "perto", "centro"), ask once
-and do not search yet. If the user says "clínicas em Pernambuco", the state is
-the location; do not narrow it to the capital without saying so.
+Extract location, existing CSV/master, specialty, type, quantity and language.
+Proceed without asking for confirmation: research, records file, filter,
+validate, create and XLSX. Default to no specialty/type/quantity filter and new
+output names; if a file exists, use a suffixed name instead of overwriting.
+If the location is incomplete ("Centro da Bahia"), assume the state capital
+(Salvador) and say so in the report; ask once only when no location is given.
+If the user says "clínicas em Pernambuco", the state is the location; do not
+narrow it to the capital without saying so.
 
 ### 2. Detect available tools (every run)
 
@@ -293,10 +291,9 @@ python "<skill_dir>/scripts/deduplicate.py" --input "clinicas.csv" \
   --report "suspeitos.csv"
 ```
 
-### Optional green WhatsApp highlight
+### Standard XLSX (always)
 
-CSV does not store cell color. If the user wants green phone cells for
-confirmed WhatsApp, export an XLSX after the CSV:
+Always export the visible CSV to XLSX after `create`, `merge` or `update`:
 
 ```bash
 python "<skill_dir>/scripts/export_xlsx.py" \
@@ -305,13 +302,12 @@ python "<skill_dir>/scripts/export_xlsx.py" \
   --output "clinicas_recife.xlsx"
 ```
 
-The exporter writes only the 7 visible columns, with a black header. It fills
-the phone cell green when the master says `whatsapp_confirmado = sim`. In the
-XLSX, `fonte`, `instagram` and `linkedin` display only the domain but are blue,
-underlined hyperlinks to the full URL; the CSV keeps the full URL. It requires
-`openpyxl`, which is optional; ask the user before installing it. Without
-`openpyxl`, keep the CSV and use Excel conditional formatting on the master.
-The XLSX does not prove the WhatsApp account exists.
+The XLSX writes only the 7 visible columns, with a black header. It fills the
+phone cell green when the master says `whatsapp_confirmado = sim`; `fonte`,
+`instagram` and `linkedin` display only the domain as blue, underlined
+hyperlinks to the full URL. The CSV and master keep the full URL. `openpyxl`
+is required for this standard output; if it is missing, keep the CSV and ask
+before installing it. The XLSX does not prove the WhatsApp account exists.
 
 To import an existing visible XLSX, recover the hyperlink targets and green
 phones, and generate CSV + master:
@@ -334,6 +330,7 @@ Answer with:
 
 - Output path(s) and the number of confirmed, outside-area and unverified
   records.
+- The `.xlsx` path (always generated) and how many phone cells are green.
 - Suspected duplicates that were kept, with the reason.
 - Fields that could not be mapped or were missing.
 - Sources that were blocked, required login or could not be verified.
@@ -382,10 +379,9 @@ Do not deliver a CSV until all checks pass:
 - `fonte` is a detail page, not a search result page.
 - The visible CSV has exactly the 7 visible columns and UTF-8 BOM; the master
   has the full schema.
-- If green highlighting was requested, the `.xlsx` exists, has a black header
-  and confirmed phone cells are green.
-- XLSX link columns show the domain, are blue/underlined and open the full URL;
-  the CSV and master keep the full URL.
+- The styled `.xlsx` exists, has a black header and confirmed phone cells are
+  green; link columns show the domain, are blue/underlined and open the full
+  URL; the CSV and master keep the full URL.
 - Counts in the summary match the files; no record was silently dropped.
 - An existing CSV is untouched and the output is a new file.
 
@@ -396,6 +392,5 @@ Do not deliver a CSV until all checks pass:
 - `references/research-playbook.md` - sources, queries, verification and red
   flags.
 - `references/troubleshooting.md` - script errors and how to recover.
-- `scripts/export_xlsx.py` - optional `.xlsx` with green confirmed WhatsApp
-  rows.
+- `scripts/export_xlsx.py` - standard `.xlsx` with green confirmed WhatsApp.
 - `README.md` - installation, examples and troubleshooting.

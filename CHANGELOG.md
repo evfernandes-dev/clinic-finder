@@ -4,6 +4,14 @@ Todas as mudanças relevantes deste projeto são registradas aqui. O formato seg
 o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa
 versionamento semântico.
 
+## [2.1.1] - 2026-12-07
+
+### Corrigido
+
+- `create` e `filter` aceitam `--delimiter ";"`; no Excel pt-BR o CSV abre em
+  colunas em vez de ficar tudo na coluna A. O XLSX continua sendo a versão
+  visual com domínios, links azuis e WhatsApp verde.
+
 ## [2.1.0] - 2026-12-07
 
 ### Alterado

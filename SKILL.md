@@ -4,7 +4,7 @@ description: Find clinics, medical offices, hospitals, UBS and laboratories in a
 license: MIT
 compatibility: Claude Code, OpenCode and other Agent Skills clients. Requires Python 3.9+ and at least one research tool (web search, web fetch, browser MCP or Playwright).
 metadata:
-  version: 2.1.0
+  version: 2.1.1
   author: evfernandes-dev
 ---
 
@@ -54,6 +54,8 @@ Extract location, existing CSV/master, specialty, type, quantity and language.
 Proceed without asking for confirmation: research, records file, filter,
 validate, create and XLSX. Default to no specialty/type/quantity filter and new
 output names; if a file exists, use a suffixed name instead of overwriting.
+When the user writes in Portuguese, use `--delimiter ";"` so the CSV opens in
+Excel columns.
 If the location is incomplete ("Centro da Bahia"), assume the state capital
 (Salvador) and say so in the report; ask once only when no location is given.
 If the user says "clínicas em Pernambuco", the state is the location; do not
@@ -226,7 +228,10 @@ The visible output is always
 `clinica, telefone, email, fonte, instagram, linkedin, observacao`. The master
 keeps address, type, status, date, WhatsApp number/status and site. `create`
 also reads an existing `_master.csv` automatically when the input is a CSV, so
-`filter -> create` keeps addresses and branches.
+`filter -> create` keeps addresses and branches. For Portuguese (pt-BR/pt-PT)
+users or Excel, pass `--delimiter ";"` to `create` and `filter` so the CSV
+opens in columns; the default is `,`. The XLSX is the styled version with
+domains and green, always generated after `create`.
 
 **Existing visible sheet.** Inspect first, then merge only new records:
 

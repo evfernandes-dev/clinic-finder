@@ -49,14 +49,15 @@ Peça em linguagem normal:
 
 A skill pesquisa, valida o WhatsApp, grava o CSV visível (7 colunas) separado
 do mestre e gera o XLSX com os domínios em link e o telefone confirmado em
-verde. Se o local estiver incompleto, ela assume a capital do estado e avisa no
-resumo; só pergunta quando não houver local nenhum.
+verde. No Excel em português, o CSV sai com `;` para abrir em colunas; o XLSX
+é a versão visual. Se o local estiver incompleto, ela assume a capital do
+estado e avisa no resumo; só pergunta quando não houver local nenhum.
 
 Se quiser rodar na mão:
 
 ```bash
-# planilha nova
-python scripts/process_csv.py create --input clinicas.json --output planilha.csv --master planilha_master.csv
+# planilha nova (use --delimiter ";" para Excel pt-BR)
+python scripts/process_csv.py create --input clinicas.json --output planilha.csv --master planilha_master.csv --delimiter ";"
 python scripts/export_xlsx.py --input planilha.csv --master planilha_master.csv --output planilha.xlsx
 
 # adicionar a uma planilha existente

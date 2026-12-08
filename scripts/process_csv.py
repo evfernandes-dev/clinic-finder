@@ -101,14 +101,14 @@ def _sanitize_input(records):
     return clean, issues, warnings
 
 
-def _write_visible(path, headers, records):
+def _write_visible(path, headers, records, delimiter=","):
     rows = [build_output_row(record, headers) for record in records]
-    write_csv_file(path, headers, rows)
+    write_csv_file(path, headers, rows, delimiter=delimiter)
 
 
-def _write_master(path, records):
+def _write_master(path, records, delimiter=","):
     rows = [build_output_row(record, MASTER_COLUMNS) for record in records]
-    write_csv_file(path, MASTER_COLUMNS, rows)
+    write_csv_file(path, MASTER_COLUMNS, rows, delimiter=delimiter)
 
 
 def _write_suspects(
@@ -310,6 +310,7 @@ def create_csv(
     dry_run: bool = False,
     report_path=None,
     full: bool = False,
+    delimiter: str = ",",
 ) -> dict:
     input_path = Path(input_path)
     records, warnings = read_records_input(input_path)
@@ -371,8 +372,8 @@ def create_csv(
                     backup = backup_file(path)
                 else:
                     master_backup = backup_file(path)
-        _write_visible(output_path, headers, outcome.unique)
-        _write_master(master_path, outcome.unique)
+        _write_visible(output_path, headers, outcome.unique, delimiter)
+        _write_master(master_path, outcome.unique, delimiter)
         if report_path:
             write_duplicate_report(
                 report_path,
@@ -428,7 +429,7 @@ def create_csv(
         "columns": headers,
         "master_columns": MASTER_COLUMNS,
         "full_schema": full,
-        "delimiter": ",",
+        "delimiter": delimiter,
         "encoding": "utf-8-sig",
         "warnings": warnings,
         "social_issues": social_issues,
@@ -967,6 +968,7 @@ def filter_csv(
     dry_run: bool = False,
     report_path=None,
     full: bool = False,
+    delimiter: str = ",",
 ) -> dict:
     if not spec.has_target:
         raise ClinicFinderError(
@@ -1048,8 +1050,8 @@ def filter_csv(
             master_path = master_targets[bucket]
             if master_path.exists():
                 backups[str(master_path)] = str(backup_file(master_path))
-            _write_visible(path, headers, bucket_records)
-            _write_master(master_path, bucket_records)
+            _write_visible(path, headers, bucket_records, delimiter)
+            _write_master(master_path, bucket_records, delimiter)
             outputs[BUCKET_SUFFIXES[bucket]] = str(path)
             masters[BUCKET_SUFFIXES[bucket]] = str(master_path)
         if excluded:
@@ -1060,8 +1062,8 @@ def filter_csv(
                 backups[str(excluded_master)] = str(
                     backup_file(excluded_master)
                 )
-            _write_visible(excluded_target, headers, excluded)
-            _write_master(excluded_master, excluded)
+            _write_visible(excluded_target, headers, excluded, delimiter)
+            _write_master(excluded_master, excluded, delimiter)
 
     report = None
     if report_path:
@@ -1090,6 +1092,7 @@ def filter_csv(
         "input": str(input_path),
         "columns": headers,
         "full_schema": full,
+        "delimiter": delimiter,
         "location": spec.as_dict(),
         "location_label": spec.describe(),
         "records_received": len(records),
@@ -1122,6 +1125,7 @@ def filter_states(
     specialty=None,
     type_filter=None,
     restart: bool = False,
+    delimiter: str = ",",
 ) -> dict:
     state_list = []
     for state in states:
@@ -1173,6 +1177,7 @@ def filter_states(
             type_filter=type_filter,
             force=force or input_changed,
             dry_run=dry_run,
+            delimiter=delimiter,
         )
         record = {
             "status": "done",
@@ -1575,6 +1580,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Permite sobrescrever a saída (cria backup .bak)",
     )
     create.add_argument(
+        "--delimiter",
+        choices=[",", ";"],
+        default=",",
+        help="Delimitador do CSV: ',' (padrão) ou ';' para Excel pt-BR",
+    )
+    create.add_argument(
         "--dry-run", action="store_true", help="Não grava arquivos"
     )
 
@@ -1640,6 +1651,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--full",
         action="store_true",
         help="Faz o CSV visível usar o schema mestre (debug)",
+    )
+    filter_cmd.add_argument(
+        "--delimiter",
+        choices=[",", ";"],
+        default=",",
+        help="Delimitador do CSV: ',' (padrão) ou ';' para Excel pt-BR",
     )
     filter_cmd.add_argument(
         "--force",
@@ -1760,6 +1777,7 @@ def main(argv=None) -> int:
                 dry_run=args.dry_run,
                 report_path=args.report,
                 full=args.full,
+                delimiter=args.delimiter,
             )
         elif args.command == "merge":
             summary = merge_csv(
@@ -1791,6 +1809,7 @@ def main(argv=None) -> int:
                     specialty=args.specialty,
                     type_filter=type_values,
                     restart=args.restart,
+                    delimiter=args.delimiter,
                 )
             else:
                 summary = filter_csv(
@@ -1804,6 +1823,7 @@ def main(argv=None) -> int:
                     dry_run=args.dry_run,
                     report_path=args.report,
                     full=args.full,
+                    delimiter=args.delimiter,
                 )
         elif args.command == "update":
             summary = update_master(

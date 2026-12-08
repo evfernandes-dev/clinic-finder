@@ -1,297 +1,101 @@
 # clinic-finder
 
-[![CI](https://github.com/evfernandes-dev/clinic-finder/actions/workflows/ci.yml/badge.svg)](https://github.com/evfernandes-dev/clinic-finder/actions/workflows/ci.yml)
-[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Agent Skills](https://img.shields.io/badge/Agent%20Skills-compatible-6f42c1)](SKILL.md)
+Encontra clínicas, consultórios, hospitais, UBS e laboratórios com dados
+públicos e gera CSV/XLSX. Funciona no Claude Code e no OpenCode.
 
-> Agent Skill para pesquisar **dados públicos de clínicas** em qualquer
-> localização informada na conversa e entregar um CSV validado, sem duplicatas e
-> pronto para Excel. Funciona no Claude Code, OpenCode e outros clientes
-> compatíveis com Agent Skills.
->
-> _An Agent Skill that researches public clinic data for any location and
-> exports a validated, deduplicated, Excel-ready CSV._
+A busca é feita pelo agente. A skill organiza, filtra, valida, remove
+duplicatas e exporta.
 
-A localização nunca é fixa no código: o agente pergunta onde pesquisar, coleta
-apenas o que está publicado, confirma a região e separa o que ficou fora da área
-ou não pôde ser verificado. Nenhum telefone, e-mail ou especialidade é inventado.
+## O que faz
 
-## Por que usar
+- pesquisa por estado, cidade, bairro, especialidade e tipo;
+- separa confirmados, fora da região e não verificados;
+- mantém uma planilha visível e um CSV mestre separado;
+- adiciona clínicas novas sem duplicar e preenche campos vazios;
+- gera XLSX com WhatsApp confirmado em verde.
 
-- **Filtro geográfico real** — `filter` separa confirmados, fora da região e não
-  verificados usando os campos publicados, sem adivinhar pelo nome da clínica.
-- **Dados rastreáveis** — cada linha guarda a URL da página de origem em
-  `fonte` (no JSON interno, `url_fonte`).
-- **Sem duplicatas silenciosas** — duplicata exata é removida; duplicata
-  suspeita é mantida e listada para revisão.
-- **WhatsApp confirmado na fonte** — `whatsapp_confirmado` marca `sim` somente
-  quando a página pública diz WhatsApp ou linka `wa.me`; nada de login ou envio
-  de mensagem.
-- **Verde no Excel** — o CSV traz o status; o `export_xlsx.py` opcional gera um
-  `.xlsx` com telefone e status em verde para os confirmados.
-- **Validação antes da entrega** — `validate` aponta erros, avisos e
-  completude por coluna, com código de saída para automação.
-- **CSV compatível com Excel** — UTF-8 com BOM, vírgula e CRLF; arquivos
-  existentes preservam separador, cabeçalho e ordem.
-- **Zero dependências de runtime no CSV** — só Python 3.9+ e uma ferramenta de
-  pesquisa do próprio agente (busca web, MCP de navegador ou Playwright). O
-  `export_xlsx.py` opcional usa `openpyxl`.
-- **Seguro por padrão** — nada de login, formulário, CAPTCHA ou dados de
-  pacientes; nunca sobrescreve CSV sem autorização.
+## Requisitos
 
-## Demonstração
-
-O repositório inclui dados fictícios em
-[`examples/records_exemplo.json`](examples/records_exemplo.json).
-
-```bash
-python scripts/process_csv.py filter \
-  --input examples/records_exemplo.json \
-  --location "Boa Viagem, Recife, PE" \
-  --output-dir saida
-```
-
-Resultado:
-
-```
-confirmed: 3    outside_area: 2    unverified: 1
-saida/clinicas_boa_viagem_confirmados.csv
-saida/clinicas_boa_viagem_fora_da_regiao.csv
-saida/clinicas_boa_viagem_nao_verificados.csv
-```
-
-Depois:
-
-```bash
-python scripts/process_csv.py validate \
-  --input saida/clinicas_boa_viagem_confirmados.csv
-```
-
-Para ver o WhatsApp confirmado em verde:
-
-```bash
-python scripts/export_xlsx.py \
-  --input saida/clinicas_boa_viagem_confirmados.csv \
-  --output saida/clinicas_boa_viagem_confirmados.xlsx
-```
+- Python 3.9 ou mais novo.
+- Uma ferramenta de busca no agente: web search, MCP de navegador ou Playwright.
+- `openpyxl` só para gerar XLSX.
 
 ## Instalação
 
-Requisitos: Python 3.9+ e um agente com busca web, busca + leitura de página, MCP
-de navegador ou Playwright. Nenhum pacote Python externo é necessário.
-
 ### Claude Code
 
-No projeto (`.claude/skills/`) ou pessoal (`~/.claude/skills/`):
-
 ```bash
-mkdir -p .claude/skills
-git clone https://github.com/evfernandes-dev/clinic-finder.git \
-  .claude/skills/clinic-finder
+git clone https://github.com/evfernandes-dev/clinic-finder.git ~/.claude/skills/clinic-finder
 ```
-
-Windows PowerShell:
-
-```powershell
-New-Item -ItemType Directory -Force .claude\skills | Out-Null
-git clone https://github.com/evfernandes-dev/clinic-finder.git `
-  .claude\skills\clinic-finder
-```
-
-Reinicie o Claude Code. A skill é descoberta automaticamente pelo `SKILL.md`.
 
 ### OpenCode
 
-No projeto (`.opencode/skills/`) ou global (`~/.config/opencode/skills/`):
+```bash
+git clone https://github.com/evfernandes-dev/clinic-finder.git ~/.config/opencode/skills/clinic-finder
+```
+
+Reinicie o agente e peça: **“use a skill clinic-finder”**.
+As instruções completas estão em `SKILL.md`.
+
+## Como usar
+
+Peça em linguagem normal:
+
+- “Encontre clínicas em Boa Viagem, Recife.”
+- “Adicione novas clínicas ao arquivo clinicas.csv.”
+
+O agente pesquisa, grava o JSON e chama os scripts. Se quiser rodar na mão:
 
 ```bash
-mkdir -p .opencode/skills
-git clone https://github.com/evfernandes-dev/clinic-finder.git \
-  .opencode/skills/clinic-finder
+# planilha nova
+python scripts/process_csv.py create --input clinicas.json --output planilha.csv --master planilha_master.csv
+python scripts/export_xlsx.py --input planilha.csv --master planilha_master.csv --output planilha.xlsx
+
+# adicionar a uma planilha existente
+python scripts/process_csv.py merge --input novas.json --into planilha.csv --master planilha_master.csv --output planilha_atualizada.csv --master-output planilha_atualizada_master.csv
+
+# preencher campos vazios sem sobrescrever
+python scripts/process_csv.py update --master planilha_master.csv --input novas.json --visible planilha.csv --master-output planilha_master_atualizado.csv --visible-output planilha_atualizada.csv --dry-run
+
+# vários estados, com retomada
+python scripts/process_csv.py filter --input todas.json --states SP,BA,RS --progress progresso.json --output-dir por_estado
 ```
 
-Windows PowerShell:
+Tire o `--dry-run` quando quiser gravar. O `update` não sobrescreve dados
+existentes.
 
-```powershell
-New-Item -ItemType Directory -Force .opencode\skills | Out-Null
-git clone https://github.com/evfernandes-dev/clinic-finder.git `
-  .opencode\skills\clinic-finder
-```
+## Colunas
 
-Reinicie o OpenCode. Ele também carrega skills de `~/.claude/skills/`.
+Planilha visível, exatamente:
 
-### Outros clientes Agent Skills
+`clinica, telefone, email, fonte, instagram, linkedin, observacao`
 
-Copie a pasta para o diretório de skills do cliente. O formato é o mesmo:
-`SKILL.md` com frontmatter (`name`, `description`) e arquivos de apoio em
-`scripts/` e `references/`, carregados sob demanda.
+O CSV mestre guarda endereço, cidade, tipo, status, WhatsApp, site e outros
+campos internos. Ele é a fonte da deduplicação, do filtro e do verde no XLSX.
+O CSV visível não ganha essas colunas.
 
-## Uso
+## Limitações de busca
 
-Basta pedir em linguagem natural:
+- A skill **não pesquisa sozinha**. O agente precisa ter web search, MCP de
+  navegador ou Playwright.
+- Sites podem bloquear, pedir login, mostrar CAPTCHA ou mudar. A skill não
+  contorna essas proteções.
+- Não há garantia de encontrar todas as clínicas; o CSV é um retrato das
+  páginas consultadas.
+- O WhatsApp é confirmado apenas por evidência pública (`wa.me` ou texto da
+  fonte), não por prova de que a conta existe.
+- Instagram, LinkedIn e status ativo podem ficar `nao_verificado`.
+- Filiais e duplicatas ambíguas podem exigir revisão manual.
+- CSV não guarda cor; o verde só existe no XLSX.
 
-- "Encontre clínicas em Boa Viagem, Recife."
-- "Busque dentistas em Lisboa e salve em `clinicas_lisboa.csv`."
-- "Adicione novas clínicas de Olinda ao arquivo `clinicas.csv`."
-- "Quero 20 clínicas de dermatologia em São Paulo - SP."
+A skill é autocontida: `SKILL.md`, scripts e referências ficam neste
+repositório. A única dependência externa é a ferramenta de busca do agente.
 
-O agente então:
-
-1. confirma localização, especialidade e arquivo de destino;
-2. pesquisa fontes públicas e abre as páginas;
-3. grava `clinic-finder-tmp/records.json`;
-4. separa por localização com `filter`;
-5. valida com `validate`;
-6. exporta com `create` (arquivo novo, modelo compacto) ou `merge` (arquivo existente);
-7. resume o que entrou, o que ficou fora e o que não pôde ser verificado.
-
-## Comandos
-
-| Comando | O que faz |
-| --- | --- |
-| `filter` | Separa registros em confirmados, fora da região e não verificados. |
-| `validate` | Verifica qualidade dos registros e aponta problemas. |
-| `create` | Cria um CSV no modelo compacto a partir de JSON, JSONL, CSV ou TSV. |
-| `merge` | Adiciona somente registros novos a um CSV existente. |
-| `inspect` | Mostra cabeçalhos, dialeto, encoding e mapeamento detectado. |
-| `deduplicate.py` | Remove duplicatas exatas preservando todas as colunas. |
-| `export_xlsx.py` | Opcional: gera `.xlsx` com WhatsApp confirmado em verde. |
+## Testes
 
 ```bash
-python scripts/process_csv.py --help
-python scripts/process_csv.py filter --help
+python -B -m unittest discover -s tests -q
 ```
-
-### Saídas do filtro
-
-| Arquivo | Conteúdo |
-| --- | --- |
-| `*_confirmados.csv` | localização confirmada nos campos públicos |
-| `*_fora_da_regiao.csv` | outra cidade ou outro bairro, mesma região |
-| `*_nao_verificados.csv` | localização ausente ou impossível de confirmar |
-
-O prefixo padrão é `clinicas_<local>`. `--report` grava a classificação de cada
-linha com o motivo. `--dry-run` pré-visualiza e `--force` só deve ser usado com
-autorização.
-
-### Formato do CSV
-
-O CSV final usa o modelo compacto:
-
-`clinica, telefone, whatsapp_confirmado, email, fonte, instagram, linkedin`
-
-O JSON de pesquisa pode incluir também especialidade, endereço, bairro, cidade,
-estado, país, WhatsApp, site e os demais campos internos. Eles são usados no
-filtro geográfico e na deduplicação, mas não são exportados por padrão. Use
-`--full` no `create` ou no `filter` para gerar as 15 colunas internas.
-
-`whatsapp_confirmado` aceita `sim`, `nao`, `nao_verificado` ou vazio. `sim`
-significa que a página pública diz WhatsApp ou linka `wa.me` — não é uma
-verificação de conta no WhatsApp. O CSV não guarda cor de célula. Para o verde
-automático, use:
-
-```bash
-python scripts/export_xlsx.py --input clinicas.csv --output clinicas.xlsx
-```
-
-O `export_xlsx.py` requer `openpyxl` (opcional; o CSV continua sem ele). Também
-é possível aplicar formatação condicional no Excel para
-`whatsapp_confirmado = "sim"`.
-
-Detalhes de dialeto, sinônimos de cabeçalho, deduplicação e código de saída em
-[`references/csv-format.md`](references/csv-format.md).
-
-## Como funciona
-
-```
-pedido do usuário
-      │
-      ▼
-pesquisa pública (busca web / navegador)  ──►  records.json
-      │
-      ▼
-filter  →  confirmados | fora_da_regiao | nao_verificados
-      │
-      ▼
-validate  →  erros, avisos, completude
-      │
-      ▼
-create (novo)  ou  merge (CSV existente)
-      │
-      ▼
-CSV UTF-8 com BOM + resumo rastreável
-```
-
-A pesquisa é feita pelo agente; os scripts apenas tratam dados. A skill detecta
-as ferramentas disponíveis em cada execução e não instala nada sem autorização.
-
-## Estrutura
-
-```
-clinic-finder/
-├── SKILL.md                    # instruções da skill
-├── references/
-│   ├── csv-format.md           # colunas, filtro, validação, dedup
-│   ├── research-playbook.md    # fontes, buscas, verificação, alertas
-│   └── troubleshooting.md      # erros comuns e recuperação
-├── scripts/
-│   ├── process_csv.py          # CLI: create, filter, validate, merge, inspect
-│   ├── locate.py               # localização e classificação geográfica
-│   ├── validation.py           # checagens de qualidade
-│   ├── deduplicate.py          # normalização, CSV e deduplicação
-│   └── export_xlsx.py          # XLSX opcional com WhatsApp confirmado em verde
-├── examples/records_exemplo.json
-└── tests/
-```
-
-## Limitações
-
-- O resultado depende de fontes públicas acessíveis e pode ser parcial.
-- Alguns sites (Google Maps, Doctoralia e similares) podem bloquear acesso; a
-  skill não contorna CAPTCHA, login ou proteção anti-bot.
-- Campos não publicados ficam vazios; a qualidade do filtro depende de a fonte
-  publicar endereço, cidade e bairro.
-- O CSV é um retrato das páginas na data da coleta; dados podem mudar.
-- A skill não agenda consultas, não liga, não envia mensagens e não coleta dados
-  de pacientes.
-- "Clínicas públicas" aqui significa **informação pública** sobre clínicas. Se a
-  intenção for apenas unidades públicas (UBS/SUS), diga isso ao agente.
-
-## Solução de problemas
-
-Os casos mais comuns estão em
-[`references/troubleshooting.md`](references/troubleshooting.md). Resumo:
-
-- `O arquivo de saída já existe` → use outro `--output`, `--prefix` ou
-  `--force` com autorização.
-- `Nenhuma coluna ... reconhecida` → rode `inspect` e passe `--map`.
-- `validate` sai com código `3` → leia `error_count`/`warning_count` e o
-  `--report`.
-- Sem ferramenta de pesquisa → habilite busca web ou MCP de navegador; a skill
-  não instala nada sozinha.
-- Fonte bloqueada → registre e siga para outra; nunca contorne.
-
-## Desenvolvimento
-
-Sem dependências de runtime. Para contribuir:
-
-```bash
-python -m unittest discover -s tests -v
-python -m pip install -r requirements-dev.txt
-ruff check scripts tests
-```
-
-A CI roda lint e testes em Linux e Windows, com Python 3.9, 3.12 e 3.13. Veja
-[`CONTRIBUTING.md`](CONTRIBUTING.md).
-
-## Segurança
-
-- Apenas informação pública de estabelecimentos; nenhum dado de paciente.
-- Sem login, formulário, agendamento, ligação ou mensagem.
-- Sem bypass de CAPTCHA, autenticação ou limite de requisições.
-- Sem sobrescrita de CSV sem autorização; sem commit/push feitos pela skill.
-- Requisições limitadas e educadas.
 
 ## Licença
 

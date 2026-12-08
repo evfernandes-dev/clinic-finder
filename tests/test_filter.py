@@ -273,6 +273,57 @@ class FilterFilesTests(unittest.TestCase):
             ["Clínica Centro", "Clínica Olinda"],
         )
 
+    def test_filter_preserves_address_and_create_keeps_branches(self):
+        path = self.tmp / "branches.json"
+        write_json(
+            path,
+            [
+                make_record(
+                    nome_clinica="Clínica Alfa",
+                    telefone="(81) 3333-4444",
+                    endereco="Rua A, 1",
+                    bairro="Boa Viagem",
+                    cidade="Recife",
+                    estado="PE",
+                    pais="Brasil",
+                    url_fonte="https://fonte.example/a",
+                ),
+                make_record(
+                    nome_clinica="Clínica Alfa",
+                    telefone="(81) 3333-4444",
+                    endereco="Rua B, 2",
+                    bairro="Boa Viagem",
+                    cidade="Recife",
+                    estado="PE",
+                    pais="Brasil",
+                    url_fonte="https://fonte.example/b",
+                ),
+            ],
+        )
+
+        summary = pc.filter_csv(
+            path, self.spec(), output_dir=self.tmp, prefix="branches"
+        )
+        confirmed = Path(summary["outputs"]["confirmados"])
+        confirmed_master = Path(summary["masters"]["confirmados"])
+        parsed = dd.read_csv_file(confirmed)
+        parsed_master = dd.read_csv_file(confirmed_master)
+        self.assertNotIn("endereco", parsed.headers)
+        self.assertIn("endereco", parsed_master.headers)
+        self.assertEqual(len(parsed.rows), 2)
+        self.assertEqual(len(parsed_master.rows), 2)
+
+        final = self.tmp / "branches_final.csv"
+        result = pc.create_csv(confirmed, final)
+        final_parsed = dd.read_csv_file(final)
+        final_master = dd.read_csv_file(result["master"])
+
+        self.assertEqual(result["records_written"], 2)
+        self.assertEqual(result["exact_duplicates_removed"], 0)
+        self.assertEqual(result["suspected_duplicates_kept"], 1)
+        self.assertEqual(len(final_parsed.rows), 2)
+        self.assertEqual(len(final_master.rows), 2)
+
     def test_filter_skips_empty_bucket_files(self):
         records = [self.records[0]]
         write_json(self.input_path, records)
@@ -286,6 +337,15 @@ class FilterFilesTests(unittest.TestCase):
         self.assertFalse(
             (self.tmp / "clinicas_boa_viagem_fora_da_regiao.csv").exists()
         )
+
+    def test_filter_empty_input_raises_without_files(self):
+        empty = self.tmp / "vazio.json"
+        write_json(empty, [])
+
+        with self.assertRaises(dd.ClinicFinderError):
+            pc.filter_csv(empty, self.spec(), output_dir=self.tmp)
+
+        self.assertEqual(list(self.tmp.glob("clinicas_*.csv")), [])
 
     def test_filter_dry_run_writes_nothing(self):
         summary = pc.filter_csv(
@@ -306,9 +366,15 @@ class FilterFilesTests(unittest.TestCase):
         with self.assertRaises(dd.ClinicFinderError):
             pc.filter_csv(self.input_path, self.spec(), output_dir=self.tmp)
 
-        pc.filter_csv(
+        summary = pc.filter_csv(
             self.input_path, self.spec(), output_dir=self.tmp, force=True
         )
+        backup = Path(str(target) + ".bak")
+        self.assertTrue(backup.exists())
+        self.assertEqual(
+            backup.read_text(encoding="utf-8"), "conteudo antigo"
+        )
+        self.assertIn(str(target), summary["backups"])
         self.assertNotEqual(
             target.read_text(encoding="utf-8"), "conteudo antigo"
         )

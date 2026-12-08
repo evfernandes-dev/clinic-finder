@@ -26,13 +26,17 @@ def clean_record(**overrides):
         estado="PE",
         pais="Brasil",
         telefone="(81) 3333-4444",
-        whatsapp="(81) 99999-8888",
+        whatsapp="https://wa.me/5581999998888",
         email="contato@exemplo.example",
         site="https://exemplo.example",
         url_fonte="https://fonte.example/clinica",
         instagram="https://instagram.com/exemplo",
         linkedin="https://linkedin.com/company/exemplo",
         whatsapp_confirmado="sim",
+        tipo="clinica",
+        status_ativo="sim",
+        verificado_em="2026-12-07",
+        observacao="manter",
     )
     base.update(overrides)
     return base
@@ -54,12 +58,15 @@ class ValidateRecordsTests(unittest.TestCase):
         self.assertEqual(result["issues"][0]["campo"], "nome_clinica")
         self.assertEqual(result["issues"][0]["severidade"], vd.SEVERITY_ERROR)
 
-    def test_missing_source_is_a_warning(self):
+    def test_missing_source_is_an_error(self):
         result = vd.validate_records([clean_record(url_fonte="")])
 
-        self.assertEqual(result["errors"], 0)
-        self.assertEqual(result["warnings"], 1)
+        self.assertEqual(result["errors"], 1)
+        self.assertEqual(result["warnings"], 0)
         self.assertEqual(result["issues"][0]["campo"], "url_fonte")
+        self.assertEqual(
+            result["issues"][0]["severidade"], vd.SEVERITY_ERROR
+        )
 
     def test_malformed_fields_are_warnings(self):
         result = vd.validate_records(
@@ -157,18 +164,19 @@ class ValidateRecordsTests(unittest.TestCase):
 
     def test_compact_batch_does_not_warn_about_dropped_location(self):
         result = vd.validate_records(
-            [clean_record(cidade="", endereco="", bairro="")],
+            [clean_record(cidade="", bairro="")],
             compact=True,
         )
 
         self.assertEqual(result["warnings"], 0)
         self.assertEqual(result["completeness_score"], 100.0)
 
-    def test_empty_batch(self):
+    def test_empty_batch_is_an_error(self):
         result = vd.validate_records([])
 
         self.assertEqual(result["records"], 0)
-        self.assertEqual(result["errors"], 0)
+        self.assertEqual(result["errors"], 1)
+        self.assertEqual(result["issues"][0]["campo"], "registros")
         self.assertEqual(result["completeness_score"], 0.0)
 
 

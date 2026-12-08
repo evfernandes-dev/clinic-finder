@@ -1,57 +1,62 @@
 # Formato CSV
 
-## Modelo final (7 colunas)
+## Planilha visível (7 colunas)
 
 | Coluna | Conteúdo | Exemplo |
 | --- | --- | --- |
 | `clinica` | Nome público do estabelecimento | Clínica São João |
 | `telefone` | Telefone fixo ou geral | (81) 3333-4444 |
-| `whatsapp_confirmado` | `sim`, `nao`, `nao_verificado` ou vazio | sim |
 | `email` | E-mail público | contato@exemplo.com |
-| `fonte` | URL exata da página pública consultada | https://diretorio.exemplo/clinica |
-| `instagram` | URL do perfil público no Instagram | https://instagram.com/clinica |
-| `linkedin` | URL do perfil público no LinkedIn | https://linkedin.com/company/clinica |
+| `fonte` | URL exata da página de detalhe | https://clinica.exemplo/contato |
+| `instagram` | URL do perfil público | https://instagram.com/clinica |
+| `linkedin` | URL de empresa ou pessoa | https://linkedin.com/company/clinica |
+| `observacao` | Texto curto do usuário | manter |
 
-Campos ausentes ficam vazios. Nunca preencha por inferência. `fonte` deve ser a
-URL exata da fonte consultada, não a página inicial do diretório. `instagram` e
-`linkedin` só entram quando o perfil público é exibido na fonte.
+O CSV visível nunca recebe endereço, tipo, status ou WhatsApp. A planilha é uma
+projeção do mestre; não acrescente colunas visíveis no `merge`.
 
-Esse é o formato padrão de `create` e `filter`. O comando `merge` preserva o
-cabeçalho do CSV existente; se ele já tiver o modelo compacto, a saída continua
-no modelo compacto.
+## CSV mestre (19 colunas)
+
+O mestre guarda, além das 7 colunas visíveis:
+`endereco, bairro, cidade, estado, pais, especialidade, tipo, status_ativo,`
+`verificado_em, whatsapp_confirmado, whatsapp_evidencia, whatsapp, site`.
+
+- `tipo`: `clinica`, `consultorio`, `hospital`, `ubs`, `laboratorio` ou
+  `nao_verificado`.
+- `status_ativo`: `sim`, `nao` ou `nao_verificado`; sem site oficial/CNES,
+  `nao_verificado`.
+- `verificado_em`: `YYYY-MM-DD` quando a atividade foi conferida.
+- O mestre é obrigatório para filtro por tipo/especialidade, deduplicação de
+  filiais, `update` e verde no XLSX.
 
 ## WhatsApp confirmado
 
-`whatsapp_confirmado` não é uma verificação de conta no WhatsApp. É a evidência
-publicada na fonte:
+`whatsapp_confirmado` não prova que a conta existe. É a evidência pública:
 
-- `sim`: a página diz "WhatsApp" ou oferece link `wa.me`/`api.whatsapp.com` para
-  o número.
+- `sim`: a página oferece link `wa.me`/`api.whatsapp.com` ou diz expressamente
+  que o número é WhatsApp; guarde o link/trecho em `whatsapp_evidencia`.
 - `nao`: a página apresenta o número apenas como telefone ou diz que não é
   WhatsApp.
-- `nao_verificado`: existe telefone, mas não há evidência de WhatsApp.
+- `nao_verificado`: existe telefone, mas não há evidência.
 - vazio: não há telefone.
 
-Nunca faça login no WhatsApp, envie mensagem, ligue ou use API de terceiros para
-"provar" que o número existe. O CSV não guarda cor de célula; para o verde,
-exporte o XLSX com `scripts/export_xlsx.py` (openpyxl opcional) ou use
-formatação condicional no Excel para `whatsapp_confirmado = "sim"`.
+Nunca faça login, envie mensagem, ligue ou use API de terceiros. O CSV não
+guarda cor; o verde só existe no XLSX (`export_xlsx.py --master`).
 
 ## Campos internos do JSON
 
-O JSON de pesquisa pode incluir também os campos usados para filtro geográfico,
-deduplicação e o modo `--full`:
-
 `nome_clinica, especialidade, endereco, bairro, cidade, estado, pais,`
 `telefone, whatsapp, whatsapp_confirmado, email, site, url_fonte, instagram,`
-`linkedin`
+`linkedin, tipo, status_ativo, verificado_em, observacao`
 
-- `nome_clinica` é exportado como `clinica`.
-- `url_fonte` é exportado como `fonte`.
-- `endereco`, `bairro`, `cidade`, `estado` e `pais` são usados pelo comando
-  `filter` e pela deduplicação; não aparecem no modelo compacto.
-- `--full` exporta todas as 15 colunas internas, com os nomes internos
-  (`nome_clinica`, `url_fonte` etc.).
+- `nome_clinica` é exportado como `clinica`; `url_fonte` como `fonte`.
+- `endereco` e `cidade`/`estado` alimentam o mestre e o filtro.
+- Fonte de busca (`google.com/search`, `google.com/maps/search` etc.) é
+  removida da planilha, listada no relatório e preservada na quarentena.
+- Domínio solto em fonte/rede antiga é substituído pelo update; o merge não
+  cria linha visível duplicada quando nome/telefone não conflitam.
+- `instagram` só aceita `instagram.com`; `linkedin` só `/company/` ou `/in/`.
+- `url_fonte` não pode ser página de resultados de busca.
 
 ## Codificação e dialeto
 
@@ -60,6 +65,21 @@ deduplicação e o modo `--full`:
 - Vírgulas, aspas, quebras de linha e acentos são escapados pelo módulo `csv` do Python.
 - Se o arquivo existente tiver colunas desconhecidas, elas são preservadas; novos registros recebem vazio nelas.
 - Se nenhuma coluna existente for reconhecida, o script falha e pede mapeamento manual (`--map campo="Coluna"`).
+
+## Segurança de saída
+
+- `--report` não sobrescreve arquivo existente sem `--force`; com `--force`, cria
+  um `.bak`. O caminho do relatório não pode ser igual à entrada ou à saída.
+- `filter --force` também cria `.bak` para cada CSV de saída existente.
+- Células de dados que começam com `=`, `+`, `-` ou `@` recebem um apóstrofo no
+  CSV para o Excel tratá-las como texto. Exceção: telefone válido em coluna de
+  telefone (`+55 (81) 99999-8888`) fica sem apóstrofo; `+SUM(A1)` continua
+  protegido. O XLSX grava o valor normal como texto.
+- Linha com mais células que o cabeçalho gera `CsvFormatError` com o número da
+  linha; não há truncamento silencioso. Linha com menos células é completada com
+  vazio e contada em `ragged_rows`.
+- Entrada vazia não cria CSV; `create` e `filter` retornam erro, e `validate`
+  reporta erro de registro vazio. Registro sem `url_fonte` é erro no `validate`.
 
 ## Sinônimos de cabeçalho reconhecidos
 
@@ -84,62 +104,69 @@ O mapeamento ignora maiúsculas, acentos e pontuação. Exemplos:
 
 ## Deduplicação
 
-Duplicata exata removida quando há dois sinais fortes, por exemplo:
+Duplicata exata removida somente quando há dois sinais fortes e compatíveis:
 
 - mesmo nome normalizado + mesmo endereço
-- mesmo nome normalizado + mesmo telefone
-- mesmo telefone + mesmo endereço
+- mesmo nome normalizado + mesmo telefone + mesma fonte, desde que os endereços
+  não conflitem (inclusive quando o CSV antigo não tem endereço)
 - mesmo site da clínica + mesmo endereço
+- mesmo site + mesmo nome, sem endereço nos dois registros
 
-Filiais/unidades com o mesmo nome e endereços diferentes são preservadas. Casos duvidosos são mantidos e listados como suspeitos:
+Filiais/unidades com o mesmo nome e endereços diferentes são preservadas, mesmo
+que compartilhem telefone. Casos duvidosos são mantidos e listados como
+suspeitos:
 
 - mesmo nome na mesma cidade
-- mesmo telefone com endereços diferentes
-- mesmo endereço com nomes diferentes
+- mesmo nome + telefone com fonte diferente ou ausente
+- mesmo telefone com endereços diferentes (possível filial)
+- mesmo endereço com nomes diferentes (possível compartilhamento)
+- telefone + endereço sem nome igual
 - nomes muito semelhantes na mesma cidade
 
-Telefones são normalizados para dígitos; prefixo de país 55 e zero de tronco são removidos. Sites ignoram esquema, `www`, barra final e query string. Endereços ignoram acentos, pontuação, CEP e abreviações comuns (`r.`, `av.`, `al.`).
+Telefones são normalizados para dígitos; prefixo de país 55 e zero de tronco são removidos. Sites ignoram esquema, `www`, barra final e query string. Endereços ignoram acentos, pontuação, CEP e abreviações comuns (`r.`, `av.`, `al.`). A comparação de endereço respeita limite de palavra: `500` não casa com `5000`.
 
-Quando o CSV de saída usa o modelo compacto, endereço e cidade não estão no
-arquivo. Nesse caso, deduplique o JSON antes de exportar (o `create` faz isso) ou
-aceite que a deduplicação de um CSV existente use apenas nome, telefone e site.
+Com `endereco` no mestre, filiais com o mesmo nome e telefone continuam
+distinguíveis. Se a linha antiga não tiver endereço, nome + telefone viram
+suspeita registrada, sem descartar a antiga nem duplicar a nova. O arquivo de
+suspeitos guarda o registro completo do mestre mais `motivo` e `tipo_suspeita`.
 
 ## Modos dos scripts
 
 ```bash
-# Novo CSV no modelo compacto
-python scripts/process_csv.py create --input records.json --output clinicas_recife.csv
+# Novo CSV visível + mestre
+python scripts/process_csv.py create --input records.json \
+  --output clinicas_recife.csv --master clinicas_recife_master.csv
 
-# Novo CSV com todas as colunas internas
-python scripts/process_csv.py create --input records.json --output clinicas_recife_full.csv --full
-
-# Separar por localização (saídas no modelo compacto)
-python scripts/process_csv.py filter \
-  --input records.json \
-  --location "Boa Viagem, Recife, PE, Brasil" \
+# Filtrar por local, tipo e especialidade
+python scripts/process_csv.py filter --input records.json \
+  --state PE --city Recife --type clinica --specialty cardiologia \
   --output-dir .
 
-# Validar antes de entregar
-python scripts/process_csv.py validate --input clinicas_recife.csv
+# Vários estados com progresso
+python scripts/process_csv.py filter --input records.json \
+  --states SP,BA,RS --progress progresso.json --output-dir por_estado
 
-# Inspecionar um CSV existente
-python scripts/process_csv.py inspect --input clinicas_existentes.csv
+# Validar
+python scripts/process_csv.py validate --input clinicas_recife_master.csv
 
-# Adicionar somente novos registros (saída: clinicas_existentes_atualizado.csv)
-python scripts/process_csv.py merge --input records.json --into clinicas_existentes.csv
+# Merge preservando as 7 colunas visíveis
+python scripts/process_csv.py merge --input records.json \
+  --into clinicas_existentes.csv --master clinicas_master.csv \
+  --output clinicas_atualizado.csv --master-output clinicas_atualizado_master.csv
 
-# Mapeamento manual quando o cabeçalho não é reconhecido
+# Update só em campos vazios
+python scripts/process_csv.py update --master clinicas_master.csv \
+  --input records.json --visible clinicas.csv \
+  --master-output clinicas_master_atualizado.csv \
+  --visible-output clinicas_atualizado.csv --dry-run
+
+# Mapeamento manual
 python scripts/process_csv.py merge --input records.json --into existente.csv \
   --map clinica="Nome Fantasia" --map cidade="Município"
 
-# Gerar XLSX com as linhas de WhatsApp confirmado em verde
-python scripts/export_xlsx.py --input clinicas.csv --output clinicas.xlsx
-
-# Deduplicar um CSV mantendo todas as colunas originais
-python scripts/deduplicate.py --input clinicas.csv --report suspeitos.csv
-
-# Pré-visualizar sem gravar
-python scripts/process_csv.py merge --input records.json --into existente.csv --dry-run
+# XLSX com cabeçalho preto e telefone verde
+python scripts/export_xlsx.py --input clinicas.csv \
+  --master clinicas_master.csv --output clinicas.xlsx
 ```
 
 `--force` só deve ser usado após autorização explícita do usuário; antes de

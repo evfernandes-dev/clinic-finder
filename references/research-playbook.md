@@ -89,17 +89,28 @@ reduza a confiança do resultado, marcando o que não foi possível verificar.
   endereço cita a cidade mas o campo não existe, preencha a cidade visível.
 - `telefone`: número de contato geral. Vários números podem ser separados por
   `;` quando a página lista mais de um.
-- `whatsapp`: apenas se a página disser "WhatsApp" ou exibir link `wa.me`.
-- `whatsapp_confirmado`: `sim` só com evidência explícita na página ("WhatsApp"
-  ou link `wa.me`); `nao` quando a página trata o número só como telefone;
-  `nao_verificado` quando há telefone sem evidência; vazio quando não há número.
-  Não faça login, não envie mensagem e não use API de terceiros para "provar"
-  que o número existe.
+- `whatsapp`: número ou link `wa.me`; nunca envie mensagem.
+- `whatsapp_confirmado`: `sim` só com link `wa.me`/`api.whatsapp.com`; `nao`
+  quando a página trata o número só como telefone; `nao_verificado` quando há
+  telefone sem evidência; vazio quando não há número.
 - `email`: e-mail comercial publicado. Não deduza `contato@dominio`.
 - `site`: domínio próprio da clínica. Não use a URL do diretório.
-- `fonte` (interno `url_fonte`): a URL exata da página consultada, com `https://`.
-- `instagram`: URL do perfil público no Instagram, somente se publicado.
-- `linkedin`: URL do perfil público no LinkedIn, somente se publicado.
+- `fonte` (interno `url_fonte`): URL de detalhe com `https://`; rejeite páginas
+  de resultados de busca.
+- `instagram`: só `instagram.com/<perfil>`; `linkedin`: só `/company/` ou `/in/`.
+  URL inválida fica vazia e vai para o relatório.
+- `tipo`: `clinica`, `consultorio`, `hospital`, `ubs`, `laboratorio` ou
+  `nao_verificado`.
+- `status_ativo`/`verificado_em`: confira site oficial ou CNES; sem evidência,
+  `nao_verificado` e data vazia. Nunca invente atividade.
+- `observacao`: curta, factual e opcional.
+
+## Paginação
+
+Percorra as próximas páginas do diretório, uma por vez, com limite de 5 páginas
+por diretório. Pare antes se a página não trouxer clínica nova ou se o usuário
+pediu um limite. Registre quantas páginas foram lidas e não repita a mesma
+página.
 
 ## Verificação
 

@@ -35,29 +35,72 @@ STANDARD_COLUMNS = [
     "instagram",
     "linkedin",
     "whatsapp_confirmado",
+    "whatsapp_evidencia",
+    "tipo",
+    "status_ativo",
+    "verificado_em",
+    "observacao",
 ]
 
-# Formato enxuto do CSV final. As demais colunas continuam disponíveis no
-# JSON para filtro geográfico e deduplicação.
-DEFAULT_COLUMNS = [
+# Planilha visível: exatamente as colunas que o usuário abre no dia a dia.
+VISIBLE_COLUMNS = [
     "clinica",
     "telefone",
-    "whatsapp_confirmado",
     "email",
     "fonte",
     "instagram",
     "linkedin",
+    "observacao",
 ]
 
-# Cabeçalho do CSV final -> campo interno usado no JSON e na deduplicação.
+# CSV mestre: guarda tudo que a planilha visível não deve mostrar.
+MASTER_COLUMNS = [
+    "clinica",
+    "telefone",
+    "email",
+    "fonte",
+    "instagram",
+    "linkedin",
+    "observacao",
+    "endereco",
+    "bairro",
+    "cidade",
+    "estado",
+    "pais",
+    "especialidade",
+    "tipo",
+    "status_ativo",
+    "verificado_em",
+    "whatsapp_confirmado",
+    "whatsapp_evidencia",
+    "whatsapp",
+    "site",
+]
+
+DEFAULT_COLUMNS = VISIBLE_COLUMNS
+
+# Cabeçalho do CSV (visível ou mestre) -> campo interno.
 OUTPUT_FIELD_MAP = {
     "clinica": "nome_clinica",
     "telefone": "telefone",
-    "whatsapp_confirmado": "whatsapp_confirmado",
     "email": "email",
     "fonte": "url_fonte",
     "instagram": "instagram",
     "linkedin": "linkedin",
+    "observacao": "observacao",
+    "endereco": "endereco",
+    "bairro": "bairro",
+    "cidade": "cidade",
+    "estado": "estado",
+    "pais": "pais",
+    "especialidade": "especialidade",
+    "tipo": "tipo",
+    "status_ativo": "status_ativo",
+    "verificado_em": "verificado_em",
+    "whatsapp_confirmado": "whatsapp_confirmado",
+    "whatsapp_evidencia": "whatsapp_evidencia",
+    "whatsapp": "whatsapp",
+    "site": "site",
 }
 
 FIELD_ALIASES = {
@@ -159,6 +202,45 @@ FIELD_ALIASES = {
         "confirmacao_whatsapp",
         "whatsapp_confirmed",
     ],
+    "whatsapp_evidencia": [
+        "whatsapp_evidencia",
+        "evidencia_whatsapp",
+        "whatsapp_evidence",
+        "evidencia",
+        "evidence",
+    ],
+    "tipo": [
+        "tipo",
+        "type",
+        "categoria",
+        "category",
+        "tipo_estabelecimento",
+        "tipo_de_estabelecimento",
+    ],
+    "status_ativo": [
+        "status_ativo",
+        "ativo",
+        "status",
+        "situacao",
+        "active",
+        "active_status",
+    ],
+    "verificado_em": [
+        "verificado_em",
+        "verificado",
+        "data_verificacao",
+        "verificado_em_data",
+        "last_verified",
+        "verified_at",
+    ],
+    "observacao": [
+        "observacao",
+        "observacoes",
+        "nota",
+        "notas",
+        "notes",
+        "comentario",
+    ],
 }
 
 LEGAL_SUFFIXES = {
@@ -176,6 +258,23 @@ LEGAL_SUFFIXES = {
 }
 
 UTF8_BOM = b"\xef\xbb\xbf"
+FORMULA_PREFIXES = ("=", "+", "-", "@")
+PHONE_COLUMN_KEYS = frozenset(
+    {
+        "telefone",
+        "telefones",
+        "phone",
+        "telephone",
+        "tel",
+        "fone",
+        "celular",
+        "whatsapp",
+        "whats_app",
+    }
+)
+PHONE_TEXT_RE = re.compile(
+    r"^\+\s*\d[\d\s()./-]*(?:\s*;\s*\+?\d[\d\s()./-]*)*$"
+)
 PHONE_RUN_RE = re.compile(r"\+?\d[\d\s().-]{6,}\d")
 REPORT_HEADERS = [
     "tipo",
@@ -220,6 +319,7 @@ class ClinicIdentity:
     address: str
     phones: frozenset
     site: str
+    source: str
 
 
 @dataclass
@@ -240,6 +340,36 @@ def clean_value(value: Any) -> str:
         return ""
     text = str(value).replace("\r\n", "\n").replace("\r", "\n")
     return text.strip()
+
+
+def _is_valid_phone_text(value: str) -> bool:
+    text = clean_value(value)
+    return (
+        sum(char.isdigit() for char in text) >= 8
+        and PHONE_TEXT_RE.match(text) is not None
+    )
+
+
+def guard_csv_value(value: Any, header: str = "") -> str:
+    """Prefix formula-like CSV cells with an apostrophe (Excel text guard).
+
+    A valid phone in a phone column is left untouched, so ``+55`` stays
+    ``+55`` in the CSV. Formulas such as ``+SUM(A1)`` are still guarded.
+    """
+    text = clean_value(value)
+    if header_key(header) in PHONE_COLUMN_KEYS and _is_valid_phone_text(text):
+        return text
+    if text.lstrip().startswith(FORMULA_PREFIXES):
+        return "'" + text
+    return text
+
+
+def excel_text_value(value: Any) -> str:
+    """Remove the CSV guard apostrophe before writing a real XLSX text cell."""
+    text = clean_value(value)
+    if text.startswith("'") and text[1:].lstrip().startswith(FORMULA_PREFIXES):
+        return text[1:]
+    return text
 
 
 def normalize_text(value: Any) -> str:
@@ -310,6 +440,23 @@ def normalize_site(value: Any) -> str:
     return host + path
 
 
+def normalize_source(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", text):
+        text = "https://" + text
+    parsed = urlsplit(text)
+    host = (parsed.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    path = re.sub(r"/+$", "", parsed.path or "")
+    if not host:
+        return ""
+    query = f"?{parsed.query}" if parsed.query else ""
+    return host + path + query
+
+
 def normalize_address(value: Any) -> str:
     text = strip_accents(str(value or "")).lower()
     text = re.sub(r"\bcep\b[:\s]*\d{5}-?\d{3}", " ", text)
@@ -340,6 +487,7 @@ def build_identity(record: dict) -> ClinicIdentity:
         address=normalize_address(record.get("endereco", "")),
         phones=frozenset(phones),
         site=normalize_site(record.get("site", "")),
+        source=normalize_source(record.get("url_fonte", "")),
     )
 
 
@@ -364,7 +512,10 @@ def _addresses_match(
     if address_a == address_b:
         return True
     shorter, longer = sorted((address_a, address_b), key=len)
-    return len(shorter) >= 12 and shorter in longer
+    if len(shorter) < 12:
+        return False
+    pattern = r"(?<!\w)" + re.escape(shorter) + r"(?!\w)"
+    return re.search(pattern, longer) is not None
 
 
 def _names_similar(name_a: str, name_b: str) -> float:
@@ -390,15 +541,27 @@ def exact_reason(identity_a: ClinicIdentity, identity_b: ClinicIdentity) -> str:
     )
     same_phones = bool(identity_a.phones & identity_b.phones)
     same_site = bool(identity_a.site and identity_a.site == identity_b.site)
+    same_source = bool(
+        identity_a.source
+        and identity_a.source == identity_b.source
+    )
+    address_conflict = bool(
+        identity_a.address
+        and identity_b.address
+        and not same_address
+    )
 
     if same_name and same_address:
         return "mesmo nome e endereço"
-    if same_name and same_phones:
-        return "mesmo nome e telefone"
-    if same_phones and same_address:
-        return "mesmo telefone e endereço"
-    if same_site and same_address:
-        return "mesmo site e endereço"
+    if same_name and same_phones and not address_conflict and same_source:
+        if not identity_a.address or not identity_b.address:
+            return (
+                "mesmo nome, telefone e fonte, mas endereço ausente "
+                "(possível filial)"
+            )
+        return "mesmo nome, telefone e fonte"
+    if same_site and same_address and same_name:
+        return "mesmo site, nome e endereço"
     if same_site and same_name and not identity_a.address and not identity_b.address:
         return "mesmo site e nome, sem endereço"
     return ""
@@ -418,8 +581,19 @@ def suspected_reason(
     )
     same_phones = bool(identity_a.phones & identity_b.phones)
     same_site = bool(identity_a.site and identity_a.site == identity_b.site)
+    same_source = bool(
+        identity_a.source
+        and identity_a.source == identity_b.source
+    )
     both_cities = bool(identity_a.city and identity_b.city)
 
+    if same_name and same_phones and not same_source:
+        if not identity_a.address or not identity_b.address:
+            return (
+                "mesmo nome e telefone, fonte diferente/ausente e "
+                "endereço ausente (possível filial)"
+            )
+        return "mesmo nome e telefone, fonte diferente ou ausente"
     if same_name and both_cities:
         return "mesmo nome na mesma cidade (possível filial ou duplicata)"
     if same_phones and identity_a.address and identity_b.address and not same_address:
@@ -603,12 +777,15 @@ def read_csv_file(path: Path) -> CsvFile:
     data_rows = []
     ragged_rows = 0
     header_count = len(headers)
-    for row in rows[1:]:
+    for line_number, row in enumerate(rows[1:], start=2):
+        if len(row) > header_count:
+            raise CsvFormatError(
+                f"Linha {line_number} tem {len(row)} colunas, mas o "
+                f"cabeçalho tem {header_count}. Remova as células extras "
+                "ou ajuste o cabeçalho antes de continuar."
+            )
         if len(row) < header_count:
             row = row + [""] * (header_count - len(row))
-            ragged_rows += 1
-        elif len(row) > header_count:
-            row = row[:header_count]
             ragged_rows += 1
         data_rows.append(row)
 
@@ -648,9 +825,13 @@ def write_csv_file(
         )
         writer.writerow(header_list)
         for row in rows:
+            raw_values = list(row)[:width]
             values = [
-                "" if value is None else str(value)
-                for value in list(row)[:width]
+                guard_csv_value(
+                    value,
+                    header_list[index] if index < len(header_list) else "",
+                )
+                for index, value in enumerate(raw_values)
             ]
             values += [""] * (width - len(values))
             writer.writerow(values)
@@ -668,6 +849,8 @@ def _heuristic_field(key: str) -> str:
         )
     ):
         return "whatsapp_confirmado"
+    if key.startswith(("whatsapp_evidencia", "evidencia_whatsapp")):
+        return "whatsapp_evidencia"
     if key.startswith("whats"):
         return "whatsapp"
     if key.startswith(("telefone", "fone", "phone", "tel")):
@@ -692,6 +875,14 @@ def _heuristic_field(key: str) -> str:
         return "instagram"
     if key.startswith(("linkedin", "linked_in")):
         return "linkedin"
+    if key.startswith(("tipo", "categoria", "category", "type")):
+        return "tipo"
+    if key.startswith(("status_ativo", "ativo", "situacao", "active")):
+        return "status_ativo"
+    if key.startswith(("verificado_em", "verificado", "data_verificacao")):
+        return "verificado_em"
+    if key.startswith(("observacao", "observacoes", "nota", "notes")):
+        return "observacao"
     if key.startswith(("fonte", "source", "url_fonte", "origem", "url_origem")):
         return "url_fonte"
     if key.startswith(("clinica", "clinic", "nome", "name")):
@@ -767,6 +958,10 @@ def record_from_row(headers: Sequence[str], row: Sequence[Any], mapping: dict) -
             continue
         if index < len(row) and not record[field]:
             record[field] = clean_value(row[index])
+    if not record["tipo"]:
+        record["tipo"] = "nao_verificado"
+    if not record["status_ativo"]:
+        record["status_ativo"] = "nao_verificado"
     return record
 
 
@@ -779,6 +974,10 @@ def map_record_to_standard(record: dict) -> dict:
         field = key_to_field.get(str(key))
         if field and not standard[field]:
             standard[field] = clean_value(value)
+    if not standard["tipo"]:
+        standard["tipo"] = "nao_verificado"
+    if not standard["status_ativo"]:
+        standard["status_ativo"] = "nao_verificado"
     return standard
 
 
@@ -786,6 +985,7 @@ def write_duplicate_report(
     path: Path,
     exact_duplicates: Sequence[dict],
     suspected_duplicates: Sequence[dict],
+    invalid_sources: Sequence[dict] = (),
 ) -> None:
     rows = []
     for item in exact_duplicates:
@@ -808,6 +1008,17 @@ def write_duplicate_report(
                 item.get("index", ""),
             ]
         )
+    for item in invalid_sources:
+        record = item.get("record", {})
+        rows.append(
+            [
+                "fonte_invalida",
+                record.get("nome_clinica", ""),
+                item.get("motivo", ""),
+                record.get("url_fonte", ""),
+                item.get("index", ""),
+            ]
+        )
     write_csv_file(path, REPORT_HEADERS, rows)
 
 
@@ -819,6 +1030,45 @@ def backup_file(path: Path) -> Path:
         backup = path.with_name(f"{path.name}.{stamp}.bak")
     shutil.copy2(path, backup)
     return backup
+
+
+def prepare_report_path(
+    report_path,
+    protected_paths,
+    *,
+    force: bool = False,
+    backup: bool = True,
+) -> tuple:
+    """Validate a report path before writing the main output.
+
+    The report may not be the input or the output, and an existing report
+    requires ``--force`` and gets a ``.bak`` copy.
+    """
+    if not report_path:
+        return None, None
+    report = Path(report_path)
+    if report.is_dir():
+        raise ClinicFinderError(f"O relatório não pode ser um diretório: {report}")
+    resolved = report.resolve()
+    protected = {
+        Path(path).resolve()
+        for path in protected_paths
+        if path
+    }
+    if resolved in protected:
+        raise ClinicFinderError(
+            "O relatório não pode ter o mesmo caminho da entrada ou da saída."
+        )
+    report_backup = None
+    if report.exists():
+        if not force:
+            raise ClinicFinderError(
+                f"O arquivo de relatório já existe: {report}. "
+                "Use --force após autorização explícita."
+            )
+        if backup:
+            report_backup = backup_file(report)
+    return report, report_backup
 
 
 def resolve_output(
@@ -834,8 +1084,8 @@ def sample_items(items: Sequence[dict], limit: int = 50) -> list:
 
 
 def output_headers(full: bool = False) -> list:
-    """Headers for the final CSV: compact model by default, full schema if asked."""
-    return list(STANDARD_COLUMNS if full else DEFAULT_COLUMNS)
+    """Headers for the visible sheet, or the master schema when full=True."""
+    return list(MASTER_COLUMNS if full else VISIBLE_COLUMNS)
 
 
 def build_output_row(record: dict, headers: Sequence[str]) -> list:
@@ -868,6 +1118,12 @@ def deduplicate_csv_file(
     ]
     outcome = deduplicate_records(standard_records)
     output_path = resolve_output(input_path, str(output_path) if output_path else None)
+    report_path, report_backup = prepare_report_path(
+        report_path,
+        [input_path, output_path],
+        force=force,
+        backup=not dry_run,
+    )
     overwriting_original = output_path.resolve() == input_path.resolve()
     output_exists = output_path.exists()
     warnings = []
@@ -902,7 +1158,7 @@ def deduplicate_csv_file(
         )
         if report_path:
             write_duplicate_report(
-                Path(report_path),
+                report_path,
                 outcome.exact_duplicates,
                 outcome.suspected_duplicates,
             )
@@ -927,6 +1183,7 @@ def deduplicate_csv_file(
         "suspected_duplicates": sample_items(outcome.suspected_duplicates),
         "warnings": warnings,
         "backup": str(backup) if backup else None,
+        "report_backup": str(report_backup) if report_backup else None,
         "dry_run": dry_run,
     }
 

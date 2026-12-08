@@ -10,6 +10,11 @@ build/
 dist/
 saida/
 *.bak
+*.log
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
 clinicas_*.csv
 clinicas_*_atualizado.csv
 clinicas_*_confirmados.csv

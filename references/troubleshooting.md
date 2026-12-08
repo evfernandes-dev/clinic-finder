@@ -7,9 +7,33 @@
 O `create`, o `filter` e o `merge` nunca sobrescrevem sem autorização.
 
 - Use outro `--output`, `--output-dir` ou `--prefix`.
-- Use `--force` **somente** depois de o usuário autorizar. O `create` e o
-  `merge` criam backup `.bak`; o `filter` não cria, então prefira outro prefixo.
+- Use `--force` **somente** depois de o usuário autorizar. `create`, `merge` e
+  `filter` criam backup `.bak` dos arquivos sobrescritos.
 - Use `--dry-run` para pré-visualizar sem gravar.
+
+### `Nenhum registro encontrado`
+
+`create` e `filter` não criam CSV vazio. Gere o JSON com pelo menos um registro
+ou reduza o filtro; `validate` também reporta erro para entrada vazia.
+
+### `O arquivo de relatório já existe`
+
+Use outro caminho ou `--force` após autorização. Com `--force`, o script cria
+um `.bak` do relatório antes de sobrescrever. O caminho do relatório não pode ser
+igual à entrada ou à saída; nesse caso, o comando falha sem gravar nada.
+
+### `Linha N tem X colunas, mas o cabeçalho tem Y`
+
+O CSV tem células extras em alguma linha. O script não trunca mais: corrija a
+linha ou o cabeçalho e rode de novo. Linhas com menos células são completadas com
+vazio, mas contadas em `ragged_rows`.
+
+### Células começando com `=`, `+`, `-` ou `@`
+
+O CSV gerado pela skill prefixa fórmulas com apóstrofo para o Excel tratar como
+texto. Telefones válidos em coluna de telefone (`+55 ...`) ficam sem apóstrofo;
+`+SUM(A1)` continua protegido. O XLSX grava o valor normal como texto. No Excel
+o apóstrofo não aparece; não remova a proteção.
 
 ### `Nenhuma coluna ... reconhecida`
 
@@ -93,8 +117,8 @@ linha e o campo.
 ### Avisos que não podem ser corrigidos
 
 Não invente dados. Corrija o que a fonte permite e relate o restante por
-categoria. Por exemplo: "4 registros sem `fonte` porque a página do
-diretório não expõe link direto".
+categoria. Fonte ausente é **erro**, não aviso: o registro precisa ser corrigido
+ou removido, não entregue sem rastreabilidade.
 
 ## Dados e encoding
 
@@ -106,14 +130,26 @@ lidos automaticamente.
 
 ### Duplicata que não foi removida
 
-O script só remove duplicata exata com dois sinais fortes (nome + endereço,
-nome + telefone, telefone + endereço, site + endereço). Duplicata suspeita é
-mantida e listada em `suspected_duplicates` para revisão humana.
+O script só remove duplicata exata com sinais compatíveis: nome + endereço,
+nome + telefone + mesma fonte sem endereços conflitantes, site + endereço ou
+site + nome sem endereço. Telefone + endereço sem nome igual, mesmo nome +
+telefone com fonte diferente/ausente, e mesmo nome + telefone com endereços
+diferentes ficam como suspeitos. Duplicata suspeita é mantida e listada em
+`suspected_duplicates`. Endereços com números diferentes (`500` e `5000`) não
+são iguais. Se a linha antiga não tem endereço, a dúvida vai para o arquivo de
+suspeitos (`--suspects`), sem descartar a antiga nem duplicar a nova.
 
 ### Duplicata removida que deveria ficar
 
 Mesma clínica com o mesmo endereço é a mesma unidade. Se for uma filial, o
 endereço precisa ser diferente na fonte. Não force a remoção manualmente.
+
+### O CSV existente ganhou colunas demais
+
+O merge atual preserva exatamente as colunas visíveis existentes. Endereço,
+tipo, status e WhatsApp ficam no `_master.csv`; não use `--add-*columns`. Se um
+comando antigo adicionou colunas, remova-as da planilha visível e mantenha os
+dados no mestre.
 
 ## WhatsApp e XLSX
 
@@ -124,7 +160,8 @@ CSV não guarda cor de célula. O CSV mostra o status (`sim`, `nao`,
 
 ```bash
 python "<skill_dir>/scripts/export_xlsx.py" \
-  --input "clinicas.csv" --output "clinicas.xlsx"
+  --input "clinicas.csv" --master "clinicas_master.csv" \
+  --output "clinicas.xlsx"
 ```
 
 Se aparecer erro de `openpyxl`, ele é opcional. Peça autorização para instalar
@@ -132,8 +169,8 @@ Se aparecer erro de `openpyxl`, ele é opcional. Peça autorização para instal
 
 ### Posso confirmar se o número realmente tem WhatsApp?
 
-Só até onde a fonte pública mostra. `sim` significa "a página diz WhatsApp ou
-linka `wa.me`", não uma verificação de conta. Não faça login no WhatsApp, não
+Só até onde a fonte pública mostra. `sim` exige link `wa.me`/
+`api.whatsapp.com`; não é verificação de conta. Não faça login no WhatsApp, não
 envie mensagem e não use API de terceiros para testar o número.
 
 ## Ferramentas e fontes

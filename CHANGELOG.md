@@ -4,6 +4,13 @@ Todas as mudanças relevantes deste projeto são registradas aqui. O formato seg
 o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa
 versionamento semântico.
 
+## [2.2.1] - 2026-12-07
+
+### Alterado
+
+- Ao final da busca, a skill abre o XLSX automaticamente quando há interface
+  gráfica, para o usuário ver os telefones verdes sem passo extra.
+
 ## [2.2.0] - 2026-12-07
 
 ### Adicionado

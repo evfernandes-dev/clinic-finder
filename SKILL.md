@@ -4,7 +4,7 @@ description: Find clinics, medical offices, hospitals, UBS and laboratories in a
 license: MIT
 compatibility: Claude Code, OpenCode and other Agent Skills clients. Requires Python 3.9+ and at least one research tool (web search, web fetch, browser MCP or Playwright).
 metadata:
-  version: 2.2.0
+  version: 2.2.1
   author: evfernandes-dev
 ---
 
@@ -55,7 +55,9 @@ Proceed without asking for confirmation: research, records file, filter,
 validate, create and XLSX. Default to no specialty/type/quantity filter and new
 output names; if a file exists, use a suffixed name instead of overwriting.
 When the user writes in Portuguese, use `--delimiter ";"` so the CSV opens in
-Excel columns.
+Excel columns. At the end, open the XLSX automatically when a GUI is available
+(Windows: `Invoke-Item`; macOS: `open`; Linux: `xdg-open`) so the green phones
+are visible.
 If the location is incomplete ("Centro da Bahia"), assume the state capital
 (Salvador) and say so in the report; ask once only when no location is given.
 If the user says "clínicas em Pernambuco", the state is the location; do not
@@ -336,8 +338,8 @@ Answer with:
 
 - Output path(s) and the number of confirmed, outside-area and unverified
   records.
-- The `.xlsx` is the visual deliverable (open it); report its path and how many
-  phone cells are green.
+- Open the `.xlsx` automatically when a GUI is available; report its path and
+  how many phone cells are green.
 - Suspected duplicates that were kept, with the reason.
 - Fields that could not be mapped or were missing.
 - Sources that were blocked, required login or could not be verified.

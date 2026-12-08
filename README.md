@@ -51,9 +51,9 @@ Peça em linguagem normal:
 A skill pesquisa, valida o WhatsApp, grava o CSV visível (7 colunas) separado
 do mestre e gera o XLSX com os domínios em link e o telefone confirmado em
 verde. No Excel em português, o CSV sai com `;` para abrir em colunas; o XLSX
-é a planilha visual e é gerado automaticamente pelo `create`/`merge`/`update`.
-Se o local estiver incompleto, ela assume a capital do estado e avisa no
-resumo; só pergunta quando não houver local nenhum.
+é a planilha visual, é gerado automaticamente e é aberto ao final quando houver
+interface gráfica. Se o local estiver incompleto, ela assume a capital do
+estado e avisa no resumo; só pergunta quando não houver local nenhum.
 
 Se quiser rodar na mão:
 

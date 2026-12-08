@@ -4,6 +4,16 @@ Todas as mudanças relevantes deste projeto são registradas aqui. O formato seg
 o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa
 versionamento semântico.
 
+## [2.1.0] - 2026-12-07
+
+### Alterado
+
+- Modo one-shot: o usuário informa o local e a skill roda pesquisa, filtro,
+  validação, CSV visível/mestre e XLSX sem pedir confirmação. Local incompleto
+  assume a capital do estado (ex.: "Centro da Bahia" = Centro, Salvador, BA).
+- O XLSX com domínios, links azuis e WhatsApp verde passa a ser saída padrão,
+  sempre gerada depois do CSV visível.
+
 ## [2.0.2] - 2026-12-07
 
 ### Corrigido

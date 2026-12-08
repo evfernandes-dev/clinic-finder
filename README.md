@@ -4,21 +4,23 @@ Encontra clínicas, consultórios, hospitais, UBS e laboratórios com dados
 públicos e gera CSV/XLSX. Funciona no Claude Code e no OpenCode.
 
 A busca é feita pelo agente. A skill organiza, filtra, valida, remove
-duplicatas e exporta.
+duplicatas e exporta. O fluxo é one-shot: você informa o local e ela entrega
+CSV visível, mestre e XLSX sem pedir confirmação.
 
 ## O que faz
 
 - pesquisa por estado, cidade, bairro, especialidade e tipo;
+- roda o fluxo completo a partir do local, sem perguntas de confirmação;
 - separa confirmados, fora da região e não verificados;
 - mantém uma planilha visível e um CSV mestre separado;
 - adiciona clínicas novas sem duplicar e preenche campos vazios;
-- gera XLSX com WhatsApp confirmado em verde.
+- valida o WhatsApp pela fonte e gera o XLSX padrão com domínios e verde.
 
 ## Requisitos
 
 - Python 3.9 ou mais novo.
 - Uma ferramenta de busca no agente: web search, MCP de navegador ou Playwright.
-- `openpyxl` só para gerar XLSX.
+- `openpyxl` para o XLSX padrão (o CSV funciona sem ele).
 
 ## Instalação
 
@@ -41,10 +43,16 @@ As instruções completas estão em `SKILL.md`.
 
 Peça em linguagem normal:
 
+- “Encontre 5 clínicas no Centro de Salvador.”
 - “Encontre clínicas em Boa Viagem, Recife.”
 - “Adicione novas clínicas ao arquivo clinicas.csv.”
 
-O agente pesquisa, grava o JSON e chama os scripts. Se quiser rodar na mão:
+A skill pesquisa, valida o WhatsApp, grava o CSV visível (7 colunas) separado
+do mestre e gera o XLSX com os domínios em link e o telefone confirmado em
+verde. Se o local estiver incompleto, ela assume a capital do estado e avisa no
+resumo; só pergunta quando não houver local nenhum.
+
+Se quiser rodar na mão:
 
 ```bash
 # planilha nova
@@ -62,7 +70,8 @@ python scripts/process_csv.py filter --input todas.json --states SP,BA,RS --prog
 ```
 
 Tire o `--dry-run` quando quiser gravar. O `update` não sobrescreve dados
-existentes.
+existentes. O XLSX é sempre gerado depois do CSV visível; ele exige
+`openpyxl`.
 
 ## Colunas
 
@@ -73,6 +82,10 @@ Planilha visível, exatamente:
 O CSV mestre guarda endereço, cidade, tipo, status, WhatsApp, site e outros
 campos internos. Ele é a fonte da deduplicação, do filtro e do verde no XLSX.
 O CSV visível não ganha essas colunas.
+
+O XLSX mostra `fonte`, `instagram` e `linkedin` só pelo domínio, em link azul
+para a URL completa; o telefone fica verde quando o WhatsApp está confirmado.
+O CSV e o mestre mantêm a URL completa.
 
 ## Limitações de busca
 

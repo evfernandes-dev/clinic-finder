@@ -79,6 +79,26 @@ class CliTest(unittest.TestCase):
         self.assertEqual(summary["mode"], "create")
         self.assertTrue(output.exists())
 
+    def test_create_command_with_semicolon_delimiter(self):
+        output = self.tmp / "clinicas_excel.csv"
+        code, summary = run_cli(
+            [
+                "create",
+                "--input",
+                str(self.input_path),
+                "--output",
+                str(output),
+                "--delimiter",
+                ";",
+            ]
+        )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(summary["delimiter"], ";")
+        text = output.read_text(encoding="utf-8-sig")
+        self.assertTrue(text.splitlines()[0].startswith("clinica;telefone;"))
+        self.assertEqual(dd.read_csv_file(output).headers, dd.VISIBLE_COLUMNS)
+
     def test_create_command_returns_2_on_error(self):
         code, summary = run_cli(
             [

@@ -598,6 +598,7 @@ class FinalScopeTest(unittest.TestCase):
             self.tmp / "titulos_2_master.csv",
             "--output",
             self.tmp / "titulos.xlsx",
+            "--force",
         )
         self.assertEqual(code, 0, xlsx)
         from openpyxl import load_workbook

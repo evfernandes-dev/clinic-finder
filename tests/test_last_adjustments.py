@@ -267,7 +267,7 @@ class LastAdjustmentsTest(unittest.TestCase):
         master = self.tmp / "links_master.csv"
         pc.create_csv(source, visible, master_path=master)
         xlsx = self.tmp / "links.xlsx"
-        xl.export_xlsx(visible, xlsx, master_path=master)
+        xl.export_xlsx(visible, xlsx, master_path=master, force=True)
         sheet = load_workbook(xlsx).active
 
         for column, domain, target in (

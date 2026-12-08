@@ -1,3 +1,4 @@
+import importlib.util
 import io
 import json
 import sys
@@ -98,6 +99,27 @@ class CliTest(unittest.TestCase):
         text = output.read_text(encoding="utf-8-sig")
         self.assertTrue(text.splitlines()[0].startswith("clinica;telefone;"))
         self.assertEqual(dd.read_csv_file(output).headers, dd.VISIBLE_COLUMNS)
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("openpyxl") is not None,
+        "openpyxl não instalado",
+    )
+    def test_create_command_writes_xlsx_automatically(self):
+        output = self.tmp / "clinicas_auto.csv"
+        code, summary = run_cli(
+            [
+                "create",
+                "--input",
+                str(self.input_path),
+                "--output",
+                str(output),
+            ]
+        )
+
+        self.assertEqual(code, 0)
+        xlsx = output.with_suffix(".xlsx")
+        self.assertEqual(summary["xlsx"], str(xlsx))
+        self.assertTrue(xlsx.exists())
 
     def test_create_command_returns_2_on_error(self):
         code, summary = run_cli(

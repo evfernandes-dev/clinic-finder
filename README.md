@@ -14,7 +14,8 @@ CSV visível, mestre e XLSX sem pedir confirmação.
 - separa confirmados, fora da região e não verificados;
 - mantém uma planilha visível e um CSV mestre separado;
 - adiciona clínicas novas sem duplicar e preenche campos vazios;
-- valida o WhatsApp pela fonte e gera o XLSX padrão com domínios e verde.
+- valida o WhatsApp pela fonte e gera o XLSX padrão automaticamente;
+- mantém o CSV como cópia de dados e o XLSX como planilha visual.
 
 ## Requisitos
 
@@ -50,14 +51,17 @@ Peça em linguagem normal:
 A skill pesquisa, valida o WhatsApp, grava o CSV visível (7 colunas) separado
 do mestre e gera o XLSX com os domínios em link e o telefone confirmado em
 verde. No Excel em português, o CSV sai com `;` para abrir em colunas; o XLSX
-é a versão visual. Se o local estiver incompleto, ela assume a capital do
-estado e avisa no resumo; só pergunta quando não houver local nenhum.
+é a planilha visual e é gerado automaticamente pelo `create`/`merge`/`update`.
+Se o local estiver incompleto, ela assume a capital do estado e avisa no
+resumo; só pergunta quando não houver local nenhum.
 
 Se quiser rodar na mão:
 
 ```bash
-# planilha nova (use --delimiter ";" para Excel pt-BR)
+# planilha nova (create já gera o XLSX)
 python scripts/process_csv.py create --input clinicas.json --output planilha.csv --master planilha_master.csv --delimiter ";"
+
+# regenerar o XLSX de um CSV existente
 python scripts/export_xlsx.py --input planilha.csv --master planilha_master.csv --output planilha.xlsx
 
 # adicionar a uma planilha existente

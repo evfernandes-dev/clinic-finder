@@ -111,6 +111,31 @@ def _write_master(path, records, delimiter=","):
     write_csv_file(path, MASTER_COLUMNS, rows, delimiter=delimiter)
 
 
+def _auto_xlsx(visible_path, master_path, *, force=False, dry_run=False):
+    if dry_run or not visible_path:
+        return None, []
+    visible_path = Path(visible_path)
+    if not visible_path.exists():
+        return None, []
+    xlsx_path = visible_path.with_suffix(".xlsx")
+    if xlsx_path.exists() and not force:
+        return None, [
+            f"XLSX já existe: {xlsx_path}; use --force para atualizar."
+        ]
+    try:
+        from export_xlsx import export_xlsx
+
+        export_xlsx(
+            visible_path,
+            xlsx_path,
+            master_path=master_path,
+            force=force,
+        )
+    except ClinicFinderError as exc:
+        return None, [f"XLSX não gerado: {exc}"]
+    return xlsx_path, []
+
+
 def _write_suspects(
     path, exact, suspected, *, force=False, dry_run=False, full_items=None
 ):
@@ -411,12 +436,18 @@ def create_csv(
             dry_run=dry_run,
         )
 
+    xlsx_path, xlsx_warnings = _auto_xlsx(
+        output_path, master_path, force=force, dry_run=dry_run
+    )
+    warnings.extend(xlsx_warnings)
+
     return {
         "ok": True,
         "mode": "create",
         "input": str(input_path),
         "output": str(output_path),
         "master": str(master_path),
+        "xlsx": str(xlsx_path) if xlsx_path else None,
         "suspects": str(suspects_path) if suspects_path else None,
         "invalid_sources": invalid_sources,
         "invalid_sources_file": (
@@ -876,6 +907,11 @@ def merge_csv(
             dry_run=dry_run,
         )
 
+    xlsx_path, xlsx_warnings = _auto_xlsx(
+        output_path, master_output, force=force, dry_run=dry_run
+    )
+    warnings.extend(xlsx_warnings)
+
     return {
         "ok": True,
         "mode": "merge",
@@ -884,6 +920,7 @@ def merge_csv(
         "master": str(master_input),
         "output": str(output_path),
         "master_output": str(master_output),
+        "xlsx": str(xlsx_path) if xlsx_path else None,
         "suspects": str(suspects_path) if suspects_path else None,
         "existing_records": len(existing.rows),
         "master_records": len(master_records),
@@ -1390,12 +1427,21 @@ def update_master(
             dry_run=dry_run,
         )
 
+    xlsx_path, xlsx_warnings = _auto_xlsx(
+        visible_output if visible_output else None,
+        master_output,
+        force=force,
+        dry_run=dry_run,
+    )
+    warnings.extend(xlsx_warnings)
+
     return {
         "ok": True,
         "mode": "update",
         "input": str(input_path),
         "master": str(master_path),
         "master_output": str(master_output),
+        "xlsx": str(xlsx_path) if xlsx_path else None,
         "visible": str(visible_path) if visible_path else None,
         "visible_output": str(visible_output) if visible_output else None,
         "updated": updated,

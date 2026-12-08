@@ -62,7 +62,8 @@ guarda cor; o verde só existe no XLSX (`export_xlsx.py --master`).
 
 - Saída padrão: UTF-8 com BOM (`utf-8-sig`), separador vírgula, quebra de linha CRLF.
 - Para abrir no Excel em português, use `--delimiter ";"` em `create`/`filter`;
-  o CSV abre em colunas. O XLSX é a versão visual (domínios e verde).
+  o CSV abre em colunas. O XLSX é a versão visual (domínios e verde) e é
+  gerado automaticamente por `create`, `merge` e `update`.
 - CSV existente: o separador, o cabeçalho e a ordem dos registros são preservados.
 - Vírgulas, aspas, quebras de linha e acentos são escapados pelo módulo `csv` do Python.
 - Se o arquivo existente tiver colunas desconhecidas, elas são preservadas; novos registros recebem vazio nelas.

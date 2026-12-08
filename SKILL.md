@@ -4,7 +4,7 @@ description: Find clinics, medical offices, hospitals, UBS and laboratories in a
 license: MIT
 compatibility: Claude Code, OpenCode and other Agent Skills clients. Requires Python 3.9+ and at least one research tool (web search, web fetch, browser MCP or Playwright).
 metadata:
-  version: 2.1.1
+  version: 2.2.0
   author: evfernandes-dev
 ---
 
@@ -230,8 +230,9 @@ keeps address, type, status, date, WhatsApp number/status and site. `create`
 also reads an existing `_master.csv` automatically when the input is a CSV, so
 `filter -> create` keeps addresses and branches. For Portuguese (pt-BR/pt-PT)
 users or Excel, pass `--delimiter ";"` to `create` and `filter` so the CSV
-opens in columns; the default is `,`. The XLSX is the styled version with
-domains and green, always generated after `create`.
+opens in columns; the default is `,`. `create` also writes the styled XLSX
+(domains + green) automatically: the XLSX is the visual sheet, the CSV is the
+data copy with full URLs.
 
 **Existing visible sheet.** Inspect first, then merge only new records:
 
@@ -298,7 +299,8 @@ python "<skill_dir>/scripts/deduplicate.py" --input "clinicas.csv" \
 
 ### Standard XLSX (always)
 
-Always export the visible CSV to XLSX after `create`, `merge` or `update`:
+`create`, `merge` and `update` write the XLSX automatically next to the
+visible CSV. Use `export_xlsx.py` only for an existing CSV or to regenerate it:
 
 ```bash
 python "<skill_dir>/scripts/export_xlsx.py" \
@@ -307,12 +309,11 @@ python "<skill_dir>/scripts/export_xlsx.py" \
   --output "clinicas_recife.xlsx"
 ```
 
-The XLSX writes only the 7 visible columns, with a black header. It fills the
-phone cell green when the master says `whatsapp_confirmado = sim`; `fonte`,
-`instagram` and `linkedin` display only the domain as blue, underlined
-hyperlinks to the full URL. The CSV and master keep the full URL. `openpyxl`
-is required for this standard output; if it is missing, keep the CSV and ask
-before installing it. The XLSX does not prove the WhatsApp account exists.
+The XLSX is the visual sheet: 7 visible columns, black header, green phone when
+the master says `whatsapp_confirmado = sim`; `fonte`, `instagram` and `linkedin`
+show only the domain as blue, underlined hyperlinks to the full URL. Open the
+XLSX when the user asks for the visual format; the CSV is the data copy and
+keeps full URLs.
 
 To import an existing visible XLSX, recover the hyperlink targets and green
 phones, and generate CSV + master:
@@ -335,7 +336,8 @@ Answer with:
 
 - Output path(s) and the number of confirmed, outside-area and unverified
   records.
-- The `.xlsx` path (always generated) and how many phone cells are green.
+- The `.xlsx` is the visual deliverable (open it); report its path and how many
+  phone cells are green.
 - Suspected duplicates that were kept, with the reason.
 - Fields that could not be mapped or were missing.
 - Sources that were blocked, required login or could not be verified.

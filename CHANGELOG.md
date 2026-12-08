@@ -4,6 +4,14 @@ Todas as mudanças relevantes deste projeto são registradas aqui. O formato seg
 o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa
 versionamento semântico.
 
+## [2.2.0] - 2026-12-07
+
+### Adicionado
+
+- `create`, `merge` e `update` geram automaticamente o XLSX visual ao lado do
+  CSV: domínios em link azul e telefone verde. O CSV continua como cópia de
+  dados com as URLs completas.
+
 ## [2.1.1] - 2026-12-07
 
 ### Corrigido

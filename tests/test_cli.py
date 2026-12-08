@@ -104,6 +104,45 @@ class CliTest(unittest.TestCase):
         self.assertEqual(summary["mode"], "inspect")
         self.assertEqual(summary["headers"], dd.DEFAULT_COLUMNS)
 
+    def test_merge_add_compact_columns_cli(self):
+        existing = self.tmp / "Clinicas PE.csv"
+        dd.write_csv_file(
+            existing,
+            ["clinica", "telefone", "email", "fonte", "instagram", "linkedin"],
+            [["Clínica Antiga", "", "", "", "", ""]],
+        )
+        output = self.tmp / "novo.csv"
+        code, summary = run_cli(
+            [
+                "merge",
+                "--input",
+                str(self.input_path),
+                "--into",
+                str(existing),
+                "--output",
+                str(output),
+                "--add-compact-columns",
+            ]
+        )
+
+        self.assertEqual(code, 0)
+        self.assertTrue(summary["ok"])
+        self.assertEqual(summary["added_columns"], [])
+        self.assertEqual(
+            dd.read_csv_file(output).headers,
+            [
+                "clinica",
+                "telefone",
+                "email",
+                "fonte",
+                "instagram",
+                "linkedin",
+            ],
+        )
+        master = dd.read_csv_file(summary["master_output"])
+        self.assertIn("whatsapp_confirmado", master.headers)
+        self.assertIn("endereco", master.headers)
+
     def test_filter_command(self):
         code, summary = run_cli(
             [
@@ -191,10 +230,23 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertFalse(summary["valid"])
 
+    def test_validate_missing_source_returns_3(self):
+        broken = self.tmp / "sem_fonte.json"
+        broken.write_text(
+            json.dumps([clean_record(url_fonte="")], ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+        code, summary = run_cli(["validate", "--input", str(broken)])
+
+        self.assertEqual(code, 3)
+        self.assertFalse(summary["valid"])
+        self.assertGreaterEqual(summary["error_count"], 1)
+
     def test_validate_strict_returns_3_on_warning(self):
         warn = self.tmp / "aviso.json"
         warn.write_text(
-            json.dumps([clean_record(url_fonte="")], ensure_ascii=False),
+            json.dumps([clean_record(email="invalido")], ensure_ascii=False),
             encoding="utf-8",
         )
 

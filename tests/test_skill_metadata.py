@@ -58,6 +58,8 @@ class SkillMetadataTests(unittest.TestCase):
             "scripts/deduplicate.py",
             "scripts/export_xlsx.py",
             "tests/test_xlsx.py",
+            "tests/test_dedup_regressions.py",
+            "tests/test_report_guard.py",
             "references/csv-format.md",
             "references/research-playbook.md",
             "references/troubleshooting.md",

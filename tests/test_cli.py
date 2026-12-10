@@ -121,6 +121,66 @@ class CliTest(unittest.TestCase):
         self.assertEqual(summary["xlsx"], str(xlsx))
         self.assertTrue(xlsx.exists())
 
+    @unittest.skipUnless(
+        importlib.util.find_spec("openpyxl") is not None,
+        "openpyxl não instalado",
+    )
+    def test_create_regenerates_orphan_xlsx_without_force(self):
+        from openpyxl import load_workbook
+
+        output = self.tmp / "clinicas_orfao.csv"
+        pc.create_csv(self.input_path, output)
+        xlsx = output.with_suffix(".xlsx")
+        self.assertTrue(xlsx.exists())
+        output.unlink()
+        output.with_name(output.stem + "_master.csv").unlink()
+        xlsx.write_bytes(b"lixo")
+
+        summary = pc.create_csv(self.input_path, output)
+
+        self.assertEqual(summary["xlsx"], str(xlsx))
+        self.assertTrue(xlsx.exists())
+        self.assertEqual(load_workbook(xlsx).active["A1"].value, "clinica")
+
+    def test_update_visible_output_without_visible_is_a_clear_error(self):
+        visible = self.tmp / "clinicas.csv"
+        summary = pc.create_csv(self.input_path, visible)
+
+        with self.assertRaises(dd.ClinicFinderError) as context:
+            pc.update_master(
+                summary["master"],
+                self.input_path,
+                visible_output=self.tmp / "saida.csv",
+            )
+
+        self.assertIn("--visible", str(context.exception))
+
+    def test_auto_xlsx_uses_alternate_when_original_is_locked(self):
+        from unittest.mock import patch
+
+        import export_xlsx as xl
+
+        visible = self.tmp / "travado.csv"
+        summary = pc.create_csv(self.input_path, visible)
+        real_export = xl.export_xlsx
+        calls = []
+
+        def fake_export(visible_path, output_path, **kwargs):
+            calls.append(str(output_path))
+            if len(calls) == 1:
+                raise PermissionError("arquivo em uso")
+            return real_export(visible_path, output_path, **kwargs)
+
+        with patch.object(xl, "export_xlsx", side_effect=fake_export):
+            alternate, warnings = pc._auto_xlsx(
+                visible, summary["master"]
+            )
+
+        self.assertIsNotNone(alternate)
+        self.assertTrue(str(alternate).endswith("_2.xlsx"))
+        self.assertTrue(alternate.exists())
+        self.assertTrue(any("em uso" in item for item in warnings))
+
     def test_create_command_returns_2_on_error(self):
         code, summary = run_cli(
             [

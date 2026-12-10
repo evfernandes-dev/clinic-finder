@@ -2,7 +2,8 @@
 
 Acha clínicas com dados públicos e entrega uma planilha pronta pra usar, com o
 WhatsApp conferido na fonte. Você pede em português normal; a skill pesquisa,
-filtra, valida e salva os arquivos sozinha.
+filtra, valida e salva os arquivos sozinha. Pode ser uma planilha nova ou um
+CSV que você já tem.
 
 ## O que você recebe
 
@@ -49,6 +50,17 @@ Fale como falaria com uma pessoa. Exemplos:
 Não precisa pedir arquivo, formato nem comando. A skill decide o nome, salva e
 abre o XLSX no final.
 
+## Planilha nova ou já existente?
+
+- **Nova:** peça "6 clínicas em Minas Gerais" e a skill cria os arquivos do zero.
+- **Já existente:** peça "adicione novas clínicas ao clinicas.csv". A skill usa
+  `merge`: mantém as colunas e o separador do seu arquivo, grava
+  `clinicas_atualizado.csv` + `_master` e só acrescenta o que ainda não existe.
+  O original fica intacto; duplicata exata não entra e as dúvidas vão para o
+  arquivo de suspeitos.
+- **Completar campos vazios:** peça para atualizar um mestre existente. A skill
+  usa `update` e só preenche o que está vazio, sem sobrescrever o resto.
+
 ## O que é gerado
 
 | Arquivo | Pra que serve |
@@ -60,6 +72,10 @@ abre o XLSX no final.
 O verde existe só no XLSX; o CSV guarda o status. Se o XLSX já existir, ele é
 regravado com uma cópia `.bak`. Se estiver aberto no Excel, a skill gera uma
 versão `_2.xlsx` em vez de dar erro.
+
+Quando você manda adicionar a um CSV existente, os arquivos novos saem como
+`clinicas_atualizado.csv` e `clinicas_atualizado_master.csv`, sem mexer no
+original.
 
 ## A planilha visual
 

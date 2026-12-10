@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Export the visible clinic CSV to XLSX and highlight confirmed WhatsApp.
+"""Export the visible clinic CSV to the standard styled XLSX.
 
 The XLSX contains only the visible columns. WhatsApp status comes from the
-master CSV; the phone cell is green when ``whatsapp_confirmado`` is ``sim``.
-``openpyxl`` is optional; the CSV pipeline never imports it.
+master CSV; the phone cell gets the green highlight when
+``whatsapp_confirmado`` is ``sim``. Link columns show the domain as a blue
+hyperlink to the full URL.
+
+``openpyxl`` is optional. When it is unavailable the built-in standard-library
+writer is used, so the visual sheet is always generated.
 """
 
 from __future__ import annotations
@@ -11,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -28,9 +33,22 @@ from deduplicate import (
 
 CONFIRMED_VALUES = {"sim", "confirmado", "true", "1", "yes", "verdadeiro"}
 PHONE_ALIASES = ("telefone", "phone", "whatsapp", "whats_app")
+LINK_COLUMNS = {"fonte", "instagram", "linkedin"}
 HEADER_FILL = "000000"
 GREEN_FILL = "C6EFCE"
 GREEN_FONT = "006100"
+GREEN_BORDER = "00B050"
+LINK_FONT = "0000FF"
+COLUMN_WIDTHS = {
+    "clinica": 18,
+    "telefone": 18,
+    "email": 22,
+    "fonte": 18,
+    "instagram": 17,
+    "linkedin": 17,
+    "observacao": 24,
+}
+DEFAULT_WIDTH = 16
 
 
 def _find_column(headers: list, aliases) -> int:
@@ -114,6 +132,147 @@ def _master_statuses(csv_file, master_file):
     return statuses, len(records)
 
 
+def _column_widths(headers) -> list:
+    widths = []
+    for header in headers:
+        width = COLUMN_WIDTHS.get(header_key(header))
+        if width is None:
+            width = max(12, min(len(str(header)) + 2, DEFAULT_WIDTH + 8))
+        widths.append(width)
+    return widths
+
+
+def _sheet_data(csv_file):
+    link_columns = {
+        index
+        for index, header in enumerate(csv_file.headers)
+        if header_key(header) in LINK_COLUMNS
+    }
+    rows = []
+    links = []
+    for row in csv_file.rows:
+        display_row = []
+        link_row = []
+        for index, value in enumerate(row):
+            if index in link_columns:
+                target = _link_target(value)
+                display = (
+                    _display_domain(value) if target else str(value or "")
+                )
+                display_row.append(excel_text_value(display))
+                link_row.append(target)
+            else:
+                display_row.append(excel_text_value(value))
+                link_row.append("")
+        rows.append(display_row)
+        links.append(link_row)
+    return rows, links
+
+
+def _resolve_backend(backend: str) -> str:
+    if backend not in {"auto", "openpyxl", "stdlib"}:
+        raise ClinicFinderError(
+            "Backend de XLSX inválido. Use auto, openpyxl ou stdlib."
+        )
+    if backend == "stdlib":
+        return "stdlib"
+    available = False
+    try:
+        available = find_spec("openpyxl") is not None
+    except (ImportError, ValueError):
+        available = False
+    if available:
+        return "openpyxl"
+    if backend == "openpyxl":
+        raise ClinicFinderError(
+            "openpyxl não está instalado. Use o backend padrão (auto) para "
+            "gerar o XLSX com o escritor interno ou instale openpyxl com "
+            "autorização."
+        )
+    return "stdlib"
+
+
+def _write_openpyxl(
+    output_path,
+    headers,
+    rows,
+    links,
+    *,
+    sheet_name,
+    phone_col,
+    confirmed_rows,
+    widths,
+) -> None:
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = sheet_name[:31] or "Clinicas"
+    header_fill = PatternFill(
+        start_color=HEADER_FILL, end_color=HEADER_FILL, fill_type="solid"
+    )
+    header_font = Font(bold=True, color="FFFFFF")
+    header_alignment = Alignment(
+        horizontal="left", vertical="center"
+    )
+    body_alignment = Alignment(vertical="top")
+    green_fill = PatternFill(
+        start_color=GREEN_FILL, end_color=GREEN_FILL, fill_type="solid"
+    )
+    green_font = Font(color=GREEN_FONT, bold=True)
+    green_side = Side(style="thin", color=GREEN_BORDER)
+    green_border = Border(
+        left=green_side, right=green_side, top=green_side, bottom=green_side
+    )
+    link_font = Font(color=LINK_FONT, underline="single")
+
+    for column, header in enumerate(headers, 1):
+        cell = sheet.cell(row=1, column=column, value=header)
+        cell.data_type = "s"
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = header_alignment
+
+    for row_index, row in enumerate(rows, 2):
+        link_row = links[row_index - 2] if row_index - 2 < len(links) else []
+        for column_index, value in enumerate(row, 1):
+            cell = sheet.cell(
+                row=row_index,
+                column=column_index,
+                value=excel_text_value(value),
+            )
+            cell.data_type = "s"
+            cell.alignment = body_alignment
+            target = (
+                link_row[column_index - 1]
+                if column_index - 1 < len(link_row)
+                else ""
+            )
+            if target:
+                cell.hyperlink = target
+                cell.font = link_font
+
+    if phone_col >= 0:
+        for row_index in confirmed_rows:
+            phone_cell = sheet.cell(
+                row=row_index, column=phone_col + 1
+            )
+            phone_cell.fill = green_fill
+            phone_cell.font = green_font
+            phone_cell.border = green_border
+
+    for column, width in enumerate(widths, 1):
+        sheet.column_dimensions[
+            sheet.cell(row=1, column=column).column_letter
+        ].width = width
+
+    sheet.freeze_panes = "A2"
+    if sheet.max_row >= 1 and sheet.max_column >= 1:
+        sheet.auto_filter.ref = sheet.dimensions
+    workbook.save(output_path)
+
+
 def export_xlsx(
     input_path,
     output_path,
@@ -122,6 +281,7 @@ def export_xlsx(
     sheet_name: str = "Clinicas",
     force: bool = False,
     dry_run: bool = False,
+    backend: str = "auto",
 ) -> dict:
     input_path = Path(input_path)
     output_path = Path(output_path)
@@ -134,6 +294,7 @@ def export_xlsx(
     master_file = read_csv_file(master_path) if master_path.exists() else None
     statuses, matched = _master_statuses(csv_file, master_file)
     phone_col = _find_column(csv_file.headers, PHONE_ALIASES)
+    resolved_backend = _resolve_backend(backend)
 
     confirmed_rows = [
         row_number
@@ -147,90 +308,54 @@ def export_xlsx(
         )
     if phone_col < 0:
         warnings.append("Coluna telefone ausente; nada será destacado.")
+    if resolved_backend == "stdlib":
+        warnings.append(
+            "openpyxl indisponível; XLSX gerado com o escritor interno."
+        )
 
     if output_path.exists() and not force:
-        raise ClinicFinderError(
-            f"O arquivo de saída já existe: {output_path}. "
-            "Use --force após autorização explícita."
-        )
+        if dry_run:
+            warnings.append(
+                f"Pré-visualização: o XLSX existente não foi sobrescrito "
+                f"({output_path})."
+            )
+        else:
+            raise ClinicFinderError(
+                f"O arquivo de saída já existe: {output_path}. "
+                "Use --force após autorização explícita."
+            )
+
+    rows, links = _sheet_data(csv_file)
+    widths = _column_widths(csv_file.headers)
 
     if not dry_run:
-        try:
-            from openpyxl import Workbook
-            from openpyxl.styles import Alignment, Font, PatternFill
-        except ImportError as exc:
-            raise ClinicFinderError(
-                "openpyxl não está instalado. O CSV continua funcionando; "
-                "para gerar o XLSX, instale openpyxl com autorização: "
-                "python -m pip install openpyxl"
-            ) from exc
-
         if output_path.exists():
             backup_file(output_path)
-
-        workbook = Workbook()
-        sheet = workbook.active
-        sheet.title = sheet_name[:31] or "Clinicas"
-        header_fill = PatternFill(
-            start_color=HEADER_FILL, end_color=HEADER_FILL, fill_type="solid"
-        )
-        header_font = Font(bold=True, color="FFFFFF")
-        green_fill = PatternFill(
-            start_color=GREEN_FILL, end_color=GREEN_FILL, fill_type="solid"
-        )
-        green_font = Font(color=GREEN_FONT, bold=True)
-
-        for column, header in enumerate(csv_file.headers, 1):
-            cell = sheet.cell(row=1, column=column, value=header)
-            cell.data_type = "s"
-            cell.fill = header_fill
-            cell.font = header_font
-            cell.alignment = Alignment(horizontal="center", vertical="center")
-
-        link_columns = {
-            header_key(header)
-            for header in csv_file.headers
-            if header_key(header) in {"fonte", "instagram", "linkedin"}
-        }
-        for row_index, row in enumerate(csv_file.rows, 2):
-            for column, value in enumerate(row, 1):
-                header = csv_file.headers[column - 1]
-                key = header_key(header)
-                target = _link_target(value) if key in link_columns else ""
-                display = _display_domain(value) if target else value
-                cell = sheet.cell(
-                    row=row_index,
-                    column=column,
-                    value=excel_text_value(display),
-                )
-                cell.data_type = "s"
-                cell.alignment = Alignment(vertical="top", wrap_text=True)
-                if target:
-                    cell.hyperlink = target
-                    cell.font = Font(color="0000FF", underline="single")
-
-        if phone_col >= 0:
-            for row_index in confirmed_rows:
-                phone_cell = sheet.cell(
-                    row=row_index, column=phone_col + 1
-                )
-                phone_cell.fill = green_fill
-                phone_cell.font = green_font
-
-        for column, header in enumerate(csv_file.headers, 1):
-            width = max(len(str(header)), 12)
-            for row in csv_file.rows[:200]:
-                if column - 1 < len(row):
-                    width = max(width, min(len(str(row[column - 1])), 45))
-            sheet.column_dimensions[
-                sheet.cell(row=1, column=column).column_letter
-            ].width = width + 2
-
-        sheet.freeze_panes = "A2"
-        if sheet.max_row >= 1 and sheet.max_column >= 1:
-            sheet.auto_filter.ref = sheet.dimensions
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        workbook.save(output_path)
+        if resolved_backend == "openpyxl":
+            _write_openpyxl(
+                output_path,
+                csv_file.headers,
+                rows,
+                links,
+                sheet_name=sheet_name,
+                phone_col=phone_col,
+                confirmed_rows=confirmed_rows,
+                widths=widths,
+            )
+        else:
+            from xlsx_writer import write_xlsx
+
+            write_xlsx(
+                output_path,
+                csv_file.headers,
+                rows,
+                links,
+                sheet_name=sheet_name,
+                phone_column=phone_col,
+                confirmed_rows=confirmed_rows,
+                widths=widths,
+            )
 
     return {
         "ok": True,
@@ -244,6 +369,7 @@ def export_xlsx(
         "whatsapp_confirmed_rows": len(confirmed_rows),
         "highlighted_rows": confirmed_rows,
         "sheet": sheet_name,
+        "backend": resolved_backend,
         "warnings": warnings,
         "dry_run": dry_run,
     }
@@ -261,6 +387,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--sheet", default="Clinicas", help="Nome da aba (padrão: Clinicas)"
+    )
+    parser.add_argument(
+        "--backend",
+        choices=["auto", "openpyxl", "stdlib"],
+        default="auto",
+        help="Gerador do XLSX: auto (padrão), openpyxl ou stdlib",
     )
     parser.add_argument(
         "--force",
@@ -283,6 +415,7 @@ def main(argv=None) -> int:
             sheet_name=args.sheet,
             force=args.force,
             dry_run=args.dry_run,
+            backend=args.backend,
         )
     except ClinicFinderError as exc:
         print(

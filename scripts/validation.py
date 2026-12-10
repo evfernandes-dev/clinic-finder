@@ -175,9 +175,17 @@ def _explicit_whatsapp_evidence(record: dict) -> str:
         phrase in normalized
         for phrase in (
             "nao e whatsapp",
+            "nao eh whatsapp",
             "nao possui whatsapp",
+            "nao tem whatsapp",
+            "nao temos whatsapp",
+            "nao atende whatsapp",
             "sem whatsapp",
             "not whatsapp",
+            "whatsapp indisponivel",
+            "whatsapp desativado",
+            "whatsapp inativo",
+            "whatsapp fora do ar",
         )
     ):
         return ""
@@ -207,7 +215,10 @@ def sanitize_record(record: dict) -> tuple:
                 }
             )
         clean[field] = cleaned
-    if clean_value(clean.get("whatsapp_confirmado", "")).lower() == "sim":
+    clean["whatsapp_confirmado"] = (
+        clean_value(clean.get("whatsapp_confirmado", "")).lower()
+    )
+    if clean["whatsapp_confirmado"] == "sim":
         link = _whatsapp_link(clean)
         explicit = _explicit_whatsapp_evidence(clean)
         if link:
@@ -227,9 +238,10 @@ def sanitize_record(record: dict) -> tuple:
                     ),
                 }
             )
-    if not clean_value(clean.get("tipo", "")):
+    tipo = clean_value(clean.get("tipo", "")).lower()
+    if not tipo:
         clean["tipo"] = "nao_verificado"
-    elif clean["tipo"].lower() not in TIPO_VALUES:
+    elif tipo not in TIPO_VALUES:
         issues.append(
             {
                 "campo": "tipo",
@@ -238,9 +250,12 @@ def sanitize_record(record: dict) -> tuple:
             }
         )
         clean["tipo"] = "nao_verificado"
-    if not clean_value(clean.get("status_ativo", "")):
+    else:
+        clean["tipo"] = tipo
+    status_ativo = clean_value(clean.get("status_ativo", "")).lower()
+    if not status_ativo:
         clean["status_ativo"] = "nao_verificado"
-    elif clean["status_ativo"].lower() not in STATUS_ATIVO_VALUES:
+    elif status_ativo not in STATUS_ATIVO_VALUES:
         issues.append(
             {
                 "campo": "status_ativo",
@@ -249,6 +264,8 @@ def sanitize_record(record: dict) -> tuple:
             }
         )
         clean["status_ativo"] = "nao_verificado"
+    else:
+        clean["status_ativo"] = status_ativo
     return clean, issues
 
 

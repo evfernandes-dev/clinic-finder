@@ -171,6 +171,27 @@ class ValidateRecordsTests(unittest.TestCase):
         self.assertEqual(result["warnings"], 0)
         self.assertEqual(result["completeness_score"], 100.0)
 
+    def test_sanitize_downgrades_negative_whatsapp_evidence(self):
+        clean, issues = vd.sanitize_record(
+            clean_record(
+                whatsapp="",
+                whatsapp_confirmado="sim",
+                whatsapp_evidencia="Não temos WhatsApp para contato",
+            )
+        )
+
+        self.assertEqual(clean["whatsapp_confirmado"], "nao_verificado")
+        self.assertEqual(clean["whatsapp_evidencia"], "")
+        self.assertTrue(issues)
+
+    def test_sanitize_lowercases_confirmed_status(self):
+        clean, issues = vd.sanitize_record(
+            clean_record(whatsapp_confirmado="SIM")
+        )
+
+        self.assertEqual(clean["whatsapp_confirmado"], "sim")
+        self.assertFalse(issues)
+
     def test_empty_batch_is_an_error(self):
         result = vd.validate_records([])
 

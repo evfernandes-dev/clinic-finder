@@ -779,6 +779,9 @@ def read_csv_file(path: Path) -> CsvFile:
     header_count = len(headers)
     for line_number, row in enumerate(rows[1:], start=2):
         if len(row) > header_count:
+            while len(row) > header_count and not clean_value(row[-1]):
+                row.pop()
+        if len(row) > header_count:
             raise CsvFormatError(
                 f"Linha {line_number} tem {len(row)} colunas, mas o "
                 f"cabeçalho tem {header_count}. Remova as células extras "

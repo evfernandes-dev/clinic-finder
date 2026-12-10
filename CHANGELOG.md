@@ -4,6 +4,32 @@ Todas as mudanças relevantes deste projeto são registradas aqui. O formato seg
 o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa
 versionamento semântico.
 
+## [2.3.0] - 2026-12-10
+
+### Adicionado
+
+- O XLSX visual passou a ter larguras compactas, cabeçalho preto, domínios em
+  link azul e telefone verde com fundo, borda e negrito, no modelo da planilha
+  de prospecção.
+- Gerador XLSX interno usando só a biblioteca padrão (`scripts/xlsx_writer.py`).
+  `openpyxl` virou opcional: se não existir, o XLSX é gerado do mesmo jeito.
+- `create`, `merge` e `update` sempre gravam o XLSX ao lado do CSV visível. Se
+  o arquivo já existir, ele é regravado com cópia `.bak`.
+- Se o XLSX original estiver aberto no Excel e não puder ser sobrescrito, a
+  skill gera uma versão alternativa (`_2.xlsx`) em vez de falhar.
+
+### Corrigido
+
+- `update --visible-output` sem `--visible` retorna erro claro, sem traceback.
+- CSV com células extras vazias no fim da linha é aceito (o Excel costuma
+  acrescentar separadores sobrando).
+- Evidências negativas de WhatsApp ("não temos WhatsApp", "desativado",
+  "indisponível") não confirmam mais o número.
+- `whatsapp_confirmado`, `tipo` e `status_ativo` são normalizados para
+  minúsculo na saída.
+- `export_xlsx --dry-run` apenas avisa quando o XLSX já existe, em vez de
+  falhar.
+
 ## [2.2.1] - 2026-12-07
 
 ### Alterado

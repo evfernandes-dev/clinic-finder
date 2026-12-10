@@ -152,6 +152,86 @@ class XlsxExportTests(unittest.TestCase):
         self.assertTrue(summary["dry_run"])
         self.assertFalse(output.exists())
 
+    def test_dry_run_with_existing_output_only_warns(self):
+        output = self.tmp / "clinicas.xlsx"
+        output.write_text("existente", encoding="utf-8")
+
+        summary = xl.export_xlsx(
+            self.csv_path,
+            output,
+            master_path=self.master_path,
+            dry_run=True,
+        )
+
+        self.assertTrue(summary["dry_run"])
+        self.assertEqual(output.read_text(encoding="utf-8"), "existente")
+        self.assertTrue(
+            any("não foi sobrescrito" in item for item in summary["warnings"])
+        )
+
+    def test_stdlib_backend_matches_visual_model(self):
+        from openpyxl import load_workbook
+
+        csv_path = self.tmp / "modelo.csv"
+        master_path = self.tmp / "modelo_master.csv"
+        dd.write_csv_file(
+            csv_path,
+            VISIBLE,
+            [
+                [
+                    "Clínica Modelo",
+                    "(81) 99999-8888",
+                    "contato@modelo.example",
+                    "https://fonte.example/pagina",
+                    "https://instagram.com/modelo",
+                    "https://linkedin.com/company/modelo",
+                    "",
+                ]
+            ],
+        )
+        dd.write_csv_file(
+            master_path,
+            dd.MASTER_COLUMNS,
+            [
+                master_row(
+                    nome_clinica="Clínica Modelo",
+                    telefone="(81) 99999-8888",
+                    whatsapp_confirmado="sim",
+                )
+            ],
+        )
+        output = self.tmp / "modelo.xlsx"
+
+        summary = xl.export_xlsx(
+            csv_path,
+            output,
+            master_path=master_path,
+            backend="stdlib",
+        )
+
+        self.assertEqual(summary["backend"], "stdlib")
+        sheet = load_workbook(output).active
+        self.assertEqual(sheet["A1"].value, "clinica")
+        self.assertTrue(sheet["A1"].font.bold)
+        self.assertTrue(
+            str(sheet["A1"].fill.start_color.rgb).endswith("000000")
+        )
+        self.assertTrue(
+            str(sheet["B2"].fill.start_color.rgb).endswith("C6EFCE")
+        )
+        self.assertEqual(sheet["B2"].border.left.style, "thin")
+        self.assertEqual(sheet["D2"].value, "fonte.example")
+        self.assertEqual(
+            sheet["D2"].hyperlink.target, "https://fonte.example/pagina"
+        )
+        self.assertEqual(sheet["E2"].value, "instagram.com")
+        self.assertEqual(
+            sheet["E2"].hyperlink.target, "https://instagram.com/modelo"
+        )
+        self.assertEqual(sheet["A2"].alignment.vertical, "top")
+        self.assertEqual(sheet.column_dimensions["A"].width, 18.0)
+        self.assertEqual(sheet.freeze_panes, "A2")
+
     def test_without_master_has_warning(self):
         csv_path = self.tmp / "sem_master.csv"
         dd.write_csv_file(

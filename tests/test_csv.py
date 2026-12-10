@@ -994,6 +994,17 @@ class CsvEdgeCaseTests(ClinicFinderTestCase):
         self.assertIn("Linha 2", message)
         self.assertIn("células extras", message)
 
+    def test_extra_empty_cells_are_trimmed(self):
+        path = self.tmp / "trailing.csv"
+        path.write_text(
+            "clinica,cidade\nClinica X,Recife,,\n",
+            encoding="utf-8",
+        )
+
+        parsed = dd.read_csv_file(path)
+
+        self.assertEqual(parsed.rows[0], ["Clinica X", "Recife"])
+
     def test_extra_cells_raise_in_create_flow(self):
         input_path = self.tmp / "ragged.csv"
         output_path = self.tmp / "saida.csv"

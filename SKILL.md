@@ -2,9 +2,9 @@
 name: clinic-finder
 description: Find clinics, medical offices, hospitals, UBS and laboratories in a location the user names and export verified public business data to a visible CSV/XLSX plus a master CSV. Use when the user asks to find clinics by state, city, neighborhood, specialty or type ("encontre clínicas em Recife", "buscar dentistas em Boa Viagem", "lista de consultórios em Lisboa"), create a clinic list, add clinics to an existing sheet, or enrich an existing master, including geographic filtering, deduplication, social-link validation and WhatsApp source checks.
 license: MIT
-compatibility: Claude Code, OpenCode and other Agent Skills clients. Requires Python 3.9+ and at least one research tool (web search, web fetch, browser MCP or Playwright).
+compatibility: Claude Code, OpenCode and other Agent Skills clients. Requires Python 3.9+ and at least one research tool (web search, web fetch, browser MCP or Playwright). openpyxl is optional; without it the XLSX uses a standard-library fallback.
 metadata:
-  version: 2.2.1
+  version: 2.3.0
   author: evfernandes-dev
 ---
 
@@ -52,8 +52,9 @@ data, reviews, personal names, appointments or health information.
 
 Extract location, existing CSV/master, specialty, type, quantity and language.
 Proceed without asking for confirmation: research, records file, filter,
-validate, create and XLSX. Default to no specialty/type/quantity filter and new
-output names; if a file exists, use a suffixed name instead of overwriting.
+validate, create the CSV and the XLSX. Default to no specialty/type/quantity
+filter and new output names; if a file exists, use a suffixed name instead of
+overwriting.
 When the user writes in Portuguese, use `--delimiter ";"` so the CSV opens in
 Excel columns. At the end, open the XLSX automatically when a GUI is available
 (Windows: `Invoke-Item`; macOS: `open`; Linux: `xdg-open`) so the green phones
@@ -232,9 +233,10 @@ keeps address, type, status, date, WhatsApp number/status and site. `create`
 also reads an existing `_master.csv` automatically when the input is a CSV, so
 `filter -> create` keeps addresses and branches. For Portuguese (pt-BR/pt-PT)
 users or Excel, pass `--delimiter ";"` to `create` and `filter` so the CSV
-opens in columns; the default is `,`. `create` also writes the styled XLSX
-(domains + green) automatically: the XLSX is the visual sheet, the CSV is the
-data copy with full URLs.
+opens in columns; the default is `,`. The styled XLSX is always written next to
+the visible CSV (domains + green, see "Standard XLSX"); an existing XLSX is
+regenerated with a `.bak` copy (or `_2.xlsx` if it is open in Excel). The CSV
+remains the data copy with full URLs.
 
 **Existing visible sheet.** Inspect first, then merge only new records:
 
@@ -311,11 +313,10 @@ python "<skill_dir>/scripts/export_xlsx.py" \
   --output "clinicas_recife.xlsx"
 ```
 
-The XLSX is the visual sheet: 7 visible columns, black header, green phone when
-the master says `whatsapp_confirmado = sim`; `fonte`, `instagram` and `linkedin`
-show only the domain as blue, underlined hyperlinks to the full URL. Open the
-XLSX when the user asks for the visual format; the CSV is the data copy and
-keeps full URLs.
+The XLSX is the visual sheet: 7 visible columns, compact widths, black header and
+green phone (fill, border, bold font) when `whatsapp_confirmado = sim`; `fonte`,
+`instagram` and `linkedin` show the domain as blue hyperlinks to the full URL.
+openpyxl is optional (stdlib fallback); the CSV keeps the full URLs.
 
 To import an existing visible XLSX, recover the hyperlink targets and green
 phones, and generate CSV + master:
@@ -401,5 +402,6 @@ Do not deliver a CSV until all checks pass:
 - `references/research-playbook.md` - sources, queries, verification and red
   flags.
 - `references/troubleshooting.md` - script errors and how to recover.
-- `scripts/export_xlsx.py` - standard `.xlsx` with green confirmed WhatsApp.
+- `scripts/export_xlsx.py` - standard `.xlsx` with green confirmed WhatsApp
+  (`xlsx_writer.py` is the stdlib fallback when openpyxl is unavailable).
 - `README.md` - installation, examples and troubleshooting.

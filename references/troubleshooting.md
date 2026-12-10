@@ -164,8 +164,11 @@ python "<skill_dir>/scripts/export_xlsx.py" \
   --output "clinicas.xlsx"
 ```
 
-Se aparecer erro de `openpyxl`, ele é opcional. Peça autorização para instalar
-(`python -m pip install openpyxl`) ou use formatação condicional no Excel.
+Se aparecer erro de `openpyxl`, ele é opcional. O gerador interno
+(`scripts/xlsx_writer.py`) cria a mesma planilha sem instalar nada. Se quiser o
+gerador principal, peça autorização e instale com
+`python -m pip install openpyxl`. Se o XLSX original estiver aberto no Excel,
+procure a versão `_2.xlsx` gerada automaticamente.
 
 ### Posso confirmar se o número realmente tem WhatsApp?
 

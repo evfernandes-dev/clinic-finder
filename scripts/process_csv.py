@@ -12,7 +12,8 @@ whatsapp and site.
 Internal fields (JSON):
 nome_clinica, especialidade, endereco, bairro, cidade, estado, pais,
 telefone, whatsapp, email, site, url_fonte, instagram, linkedin,
-whatsapp_confirmado, tipo, status_ativo, verificado_em, observacao
+whatsapp_confirmado, whatsapp_evidencia, tipo, status_ativo, verificado_em,
+observacao
 
 The scripts only manipulate CSV/JSON files. Research is performed by the agent.
 """
@@ -23,6 +24,7 @@ import argparse
 import hashlib
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from deduplicate import (
@@ -111,6 +113,20 @@ def _write_master(path, records, delimiter=","):
     write_csv_file(path, MASTER_COLUMNS, rows, delimiter=delimiter)
 
 
+def _alternate_xlsx_path(xlsx_path) -> Path:
+    xlsx_path = Path(xlsx_path)
+    for number in range(2, 100):
+        candidate = xlsx_path.with_name(
+            f"{xlsx_path.stem}_{number}{xlsx_path.suffix}"
+        )
+        if not candidate.exists():
+            return candidate
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    return xlsx_path.with_name(
+        f"{xlsx_path.stem}_{stamp}{xlsx_path.suffix}"
+    )
+
+
 def _auto_xlsx(visible_path, master_path, *, force=False, dry_run=False):
     if dry_run or not visible_path:
         return None, []
@@ -118,10 +134,6 @@ def _auto_xlsx(visible_path, master_path, *, force=False, dry_run=False):
     if not visible_path.exists():
         return None, []
     xlsx_path = visible_path.with_suffix(".xlsx")
-    if xlsx_path.exists() and not force:
-        return None, [
-            f"XLSX já existe: {xlsx_path}; use --force para atualizar."
-        ]
     try:
         from export_xlsx import export_xlsx
 
@@ -129,10 +141,24 @@ def _auto_xlsx(visible_path, master_path, *, force=False, dry_run=False):
             visible_path,
             xlsx_path,
             master_path=master_path,
-            force=force,
+            force=True,
         )
     except ClinicFinderError as exc:
         return None, [f"XLSX não gerado: {exc}"]
+    except OSError:
+        alternate = _alternate_xlsx_path(xlsx_path)
+        try:
+            export_xlsx(
+                visible_path,
+                alternate,
+                master_path=master_path,
+                force=True,
+            )
+        except (ClinicFinderError, OSError) as exc:
+            return None, [f"XLSX não gerado: {exc}"]
+        return alternate, [
+            f"XLSX original em uso ({xlsx_path}); gerado em {alternate}."
+        ]
     return xlsx_path, []
 
 
@@ -1275,6 +1301,11 @@ def update_master(
     dry_run: bool = False,
     report_path=None,
 ) -> dict:
+    if visible_path is None and visible_output:
+        raise ClinicFinderError(
+            "Informe --visible junto com --visible-output: a planilha "
+            "visível é a fonte do XLSX."
+        )
     master_path = Path(master_path)
     master_file = read_csv_file(master_path)
     mapping, unmapped = map_headers(master_file.headers)
@@ -1392,7 +1423,7 @@ def update_master(
             MASTER_COLUMNS,
             [build_output_row(record, MASTER_COLUMNS) for record in master_records],
         )
-        if visible_output:
+        if visible_path and visible_output:
             if visible_output.exists():
                 visible_backup = backup_file(visible_output)
             visible_rows = [

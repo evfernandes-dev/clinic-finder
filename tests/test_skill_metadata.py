@@ -70,7 +70,7 @@ class SkillMetadataTests(unittest.TestCase):
 
     def test_readme_documents_install_and_usage(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("Instalação", readme)
+        self.assertIn("## Installation", readme)
         self.assertIn("SKILL.md", readme)
         self.assertIn("python scripts/process_csv.py", readme)
 

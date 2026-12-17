@@ -15,6 +15,23 @@ def make_record(**overrides):
 
 
 class DedupRegressionTests(unittest.TestCase):
+    def test_merge_prefers_exact_match_over_earlier_suspected_match(self):
+        original = make_record(
+            nome_clinica="Clínica Alfa", cidade="Recife", endereco="Rua A, 1"
+        )
+        branch = dict(original, endereco="Rua B, 2")
+        repeated = dict(branch, nome_clinica="CLINICA ALFA")
+
+        accepted, exact, suspected = dd.split_new_records(
+            [original], [branch, repeated]
+        )
+
+        self.assertEqual(accepted, [branch])
+        self.assertEqual([item["index"] for item in suspected], [0])
+        self.assertEqual([item["index"] for item in exact], [1])
+        self.assertEqual(exact[0]["duplicate_of"], 1)
+        self.assertEqual(exact[0]["origem"], "novo")
+
     def test_different_names_same_phone_and_address_are_suspected(self):
         first = make_record(
             nome_clinica="Clínica Alfa",

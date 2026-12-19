@@ -1091,7 +1091,7 @@ def _update_candidate(existing: dict, new: dict) -> bool:
     a = build_identity(existing)
     b = build_identity(new)
     same_name = bool(a.name and a.name == b.name)
-    same_address = dd_addresses_match(a, b)
+    same_address = _addresses_match(a.address, b.address, a.city, b.city)
     same_phones = bool(a.phones & b.phones)
     same_source = bool(a.source and a.source == b.source)
     if same_name and same_address:
@@ -1099,12 +1099,6 @@ def _update_candidate(existing: dict, new: dict) -> bool:
     if same_name and same_phones:
         return True
     return bool(same_phones and same_source)
-
-
-def dd_addresses_match(a, b) -> bool:
-    from deduplicate import _addresses_match
-
-    return _addresses_match(a.address, b.address, a.city, b.city)
 
 
 def update_master(

@@ -368,46 +368,40 @@ def parse_location(text) -> LocationSpec:
     )
 
 
-def _city_match(record: dict, spec: LocationSpec) -> tuple:
-    requested = _first_part(spec.city)
-    if not requested:
-        return None, ""
-    record_city = clean_value(record.get("cidade"))
-    if record_city:
+def _field_or_address_match(
+    record: dict, field: str, field_label: str, requested: str
+) -> tuple:
+    record_value = clean_value(record.get(field))
+    if record_value:
         requested_key = normalize_text(requested)
-        record_key = normalize_text(record_city)
+        record_key = normalize_text(record_value)
         if requested_key == record_key:
-            return True, "campo cidade"
+            return True, field_label
         if len(requested_key) >= 3 and _phrase_in(record_key, requested_key):
-            return True, "campo cidade"
+            return True, field_label
         if len(record_key) >= 3 and _phrase_in(requested_key, record_key):
-            return True, "campo cidade"
-        return False, "campo cidade"
+            return True, field_label
+        return False, field_label
     segments = address_segments(record.get("endereco"))
     if _segments_contain(segments, requested):
         return True, "endereço"
     return None, ""
+
+
+def _city_match(record: dict, spec: LocationSpec) -> tuple:
+    requested = _first_part(spec.city)
+    if not requested:
+        return None, ""
+    return _field_or_address_match(record, "cidade", "campo cidade", requested)
 
 
 def _neighborhood_match(record: dict, spec: LocationSpec) -> tuple:
     requested = _first_part(spec.neighborhood)
     if not requested:
         return None, ""
-    record_neighborhood = clean_value(record.get("bairro"))
-    if record_neighborhood:
-        requested_key = normalize_text(requested)
-        record_key = normalize_text(record_neighborhood)
-        if requested_key == record_key:
-            return True, "campo bairro"
-        if len(requested_key) >= 3 and _phrase_in(record_key, requested_key):
-            return True, "campo bairro"
-        if len(record_key) >= 3 and _phrase_in(requested_key, record_key):
-            return True, "campo bairro"
-        return False, "campo bairro"
-    segments = address_segments(record.get("endereco"))
-    if _segments_contain(segments, requested):
-        return True, "endereço"
-    return None, ""
+    return _field_or_address_match(
+        record, "bairro", "campo bairro", requested
+    )
 
 
 def _state_match(record: dict, spec: LocationSpec) -> tuple:

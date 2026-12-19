@@ -99,10 +99,6 @@ def _is_http_url(value: str) -> bool:
     return parts.scheme in ("http", "https") and bool(parts.netloc)
 
 
-def _phone_digits(value: str) -> str:
-    return normalize_phone(value)
-
-
 def _phone_problem(value: str) -> str:
     text = clean_value(value)
     if not text:
@@ -389,8 +385,8 @@ def validate_records(records, *, compact: bool = False) -> dict:
         if (
             phone
             and whatsapp
-            and _phone_digits(phone)
-            and _phone_digits(phone) == _phone_digits(whatsapp)
+            and normalize_phone(phone)
+            and normalize_phone(phone) == normalize_phone(whatsapp)
         ):
             issues.append(
                 _issue(position, SEVERITY_INFO, "whatsapp", name,
